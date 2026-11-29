@@ -38,6 +38,21 @@ const md = new MarkdownIt({
   })
   .use(taskLists, { label: true, labelAfter: true });
 
+/** Stamps every top-level block with the source lines it came from, so a
+ *  selection can be copied back out as the Markdown that produced it. `end` is
+ *  exclusive. `env.lineOffset` accounts for frontmatter stripped before
+ *  rendering. Raw HTML blocks cannot carry attributes and stay unmapped. */
+md.core.ruler.push("source_lines", (state) => {
+  const offset = Number((state.env as { lineOffset?: number }).lineOffset ?? 0);
+  for (const token of state.tokens) {
+    if (token.level !== 0 || token.nesting === -1 || !token.map) continue;
+    if (token.type === "html_block") continue;
+    token.attrSet("data-sl", String(token.map[0] + offset));
+    token.attrSet("data-el", String(token.map[1] + offset));
+  }
+  return true;
+});
+
 /** GitHub-compatible heading slugs, so `#some-heading` links written in the
  *  source document resolve the same way they do on github.com.
  *
@@ -84,11 +99,12 @@ export interface RenderResult {
  */
 export function render(source: string, baseDir: string): RenderResult {
   const { body, frontmatter } = splitFrontmatter(source);
-  const rawHtml = md.render(body);
+  const lineOffset = countLines(source.slice(0, source.length - body.length));
+  const rawHtml = md.render(body, { lineOffset });
 
   const clean = DOMPurify.sanitize(rawHtml, {
     ALLOWED_URI_REGEXP: URI_ALLOWLIST,
-    ADD_ATTR: ["target", "data-external", "id", "align"],
+    ADD_ATTR: ["target", "data-external", "id", "align", "data-sl", "data-el"],
     FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form"],
     FORBID_ATTR: ["srcset", "formaction"],
   });
@@ -111,6 +127,10 @@ export function render(source: string, baseDir: string): RenderResult {
   });
 
   return { html: holder.innerHTML, headings };
+}
+
+function countLines(text: string): number {
+  return text.split("\n").length - 1;
 }
 
 /** YAML frontmatter is metadata, not prose — render it as a small table above

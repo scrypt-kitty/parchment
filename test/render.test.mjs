@@ -49,7 +49,7 @@ describe("headings and anchors", () => {
 describe("GitHub-flavored markdown", () => {
   test("renders tables", () => {
     const out = html("| a | b |\n|---|---|\n| 1 | 2 |\n");
-    assert.match(out, /<table>/);
+    assert.match(out, /<table/);
     assert.match(out, /<th>a<\/th>/);
     assert.match(out, /<td>2<\/td>/);
   });
@@ -158,10 +158,10 @@ describe("frontmatter", () => {
     assert.match(out, /class="frontmatter"/);
     assert.match(out, /<dt>title<\/dt>/);
     assert.match(out, /<dd>Hello<\/dd>/);
-    assert.doesNotMatch(out, /<hr>/);
+    assert.doesNotMatch(out, /<hr/);
   });
 
   test("leaves a lone horizontal rule alone", () => {
-    assert.match(html("above\n\n---\n\nbelow"), /<hr>/);
+    assert.match(html("above\n\n---\n\nbelow"), /<hr/);
   });
 });

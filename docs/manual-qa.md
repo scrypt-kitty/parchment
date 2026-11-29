@@ -67,6 +67,35 @@ static JSON. That the plugin then honours it is not observable without a window.
 - [ ] *View → Reload Automatically* off: a "File changed on disk" bar appears
       instead and the document does not move until Reload is clicked.
 
+### Copying
+
+- [ ] Select a heading, a paragraph and a code block, then Cmd/Ctrl+C and paste
+      into Notes or Mail: formatting survives, with no `#` glyph and no "Copy".
+- [ ] Paste the same copy into a terminal: clean plain text, no Markdown syntax.
+- [ ] *Edit → Copy as Markdown* (Cmd/Ctrl+Shift+C) then paste into a plain-text
+      editor: the original source, `**bold**` and fences included.
+- [ ] *Edit → Copy as Markdown by Default* on: a plain Cmd/Ctrl+C and the
+      right-click Copy now paste Markdown. *Copy as Styled Text* still pastes
+      formatted.
+- [ ] Select All then copy: whole source in Markdown mode, whole document in styled.
+- [ ] Copy inside the find box is unaffected.
+
+### Windows and the Dock
+
+- [ ] *File → New Window* (Cmd/Ctrl+N) opens a second window on the start screen
+      with the recent list. Opening a file in it leaves the first window alone.
+- [ ] Menu actions (Find, zoom, Reload) affect only the focused window.
+- [ ] Edit a file open in window A: only window A reloads. Images next to each
+      document still load in their own window.
+- [ ] Change theme or zoom in one window: the other follows.
+- [ ] Windows and Linux: closing one of two windows keeps the app; closing the
+      last quits.
+- [ ] macOS: right-click the Dock icon. Recently opened files are listed, newest
+      first, and choosing one opens it. *Clear Menu* empties the Dock list too.
+- [ ] macOS: close every window, click the Dock icon. A new window opens.
+      (Recents in the Dock need the bundled `.app`; the raw dev binary has no
+      document types.)
+
 ## After a release
 
 - [ ] `gh attestation verify <asset> --repo scrypt-kitty/parchment` resolves.

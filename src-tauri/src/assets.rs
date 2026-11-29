@@ -19,7 +19,7 @@ pub fn serve<R: tauri::Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
-    match resolve(ctx.app_handle(), request.uri().path()) {
+    match resolve(ctx.app_handle(), ctx.webview_label(), request.uri().path()) {
         Some(path) => match std::fs::read(&path) {
             Ok(bytes) => Response::builder()
                 .status(StatusCode::OK)
@@ -37,7 +37,11 @@ pub fn serve<R: tauri::Runtime>(
 /// Returns the file only when it genuinely sits inside the open document's
 /// directory. Both sides are canonicalized first so `../` and symlinks cannot
 /// be used to climb out.
-fn resolve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, uri_path: &str) -> Option<PathBuf> {
+fn resolve<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    label: &str,
+    uri_path: &str,
+) -> Option<PathBuf> {
     let decoded = percent_decode_str(uri_path.trim_start_matches('/'))
         .decode_utf8()
         .ok()?;
@@ -55,7 +59,7 @@ fn resolve<R: tauri::Runtime>(app: &tauri::AppHandle<R>, uri_path: &str) -> Opti
         .doc_dir
         .lock()
         .ok()?
-        .clone()?
+        .get(label)?
         .canonicalize()
         .ok()?;
 
