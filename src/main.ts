@@ -369,6 +369,26 @@ doc.addEventListener("contextmenu", (event) => {
   void invoke("show_context_menu", { hasSelection: selectedRange() !== null });
 });
 
+/** Keeps the Edit menu's copy variants in step with whether anything is
+ *  selected. Debounced, and only sent when the answer changes (or this window
+ *  regains focus, since the menu is shared by every window). Every window
+ *  reports; Rust ignores any that is not the focused one. */
+let reportedSelection: boolean | null = null;
+let selectionTimer: number | undefined;
+
+function reportSelection(force = false): void {
+  const has = selectedRange() !== null;
+  if (!force && has === reportedSelection) return;
+  reportedSelection = has;
+  void invoke("set_has_selection", { hasSelection: has }).catch(() => undefined);
+}
+
+document.addEventListener("selectionchange", () => {
+  window.clearTimeout(selectionTimer);
+  selectionTimer = window.setTimeout(() => reportSelection(), 120);
+});
+window.addEventListener("focus", () => reportSelection(true));
+
 function copyAs(format: CopyFormat): void {
   copyOverride = format;
   try {
@@ -492,6 +512,7 @@ async function main(): Promise<void> {
   const pending = await invoke<string | null>("take_pending_file");
   if (pending) await openPath(pending);
 
+  reportSelection(true);
   await getCurrentWindow().show();
 
   // After the window is up, so a slow or unreachable network never delays the

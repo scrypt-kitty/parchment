@@ -54,6 +54,10 @@ selected. Indentation inside code is preserved either way.
 **D8. The user picks the default.** Edit > "Copy as Markdown by Default" switches what a plain Copy does; "Copy as Markdown"
 (Cmd/Ctrl+Shift+C) and "Copy as Styled Text" always do their own format.
 
+**D8a. The Edit menu's copy variants follow the selection.** "Copy as Markdown" and "Copy as Styled Text" are disabled when the
+focused window has nothing selected, like the native Copy. The window reports selection changes (debounced) and regains the
+state on focus; the menu is rebuilt only when the answer flips.
+
 **D9. The document gets its own right-click menu.** WebKit's native menu cannot be extended, so inside the document it is
 replaced with Copy, Copy as Markdown, Copy as Styled Text and Select All. Cost: Look Up, Translate, Share and Services are not
 offered there. Text fields keep the native menu. Do not hide this trade-off.
@@ -99,4 +103,3 @@ Windows or Linux needs a run there; CI only compiles them.
 ## 9. Known gaps
 
 - Open With on several files at once opens only the last one.
-- Edit > Copy as Markdown / Styled Text are not greyed out with no selection (the right-click versions are).

@@ -49,6 +49,9 @@ pub struct AppState {
     /// Whether a plain Copy puts Markdown source on the clipboard instead of
     /// styled text.
     copy_markdown: AtomicBool,
+    /// Whether the focused window has text selected, which decides whether the
+    /// Edit menu's copy variants are enabled.
+    has_selection: AtomicBool,
 }
 
 /// One entry of the Open Recent submenu.
@@ -168,6 +171,26 @@ fn set_recent_files(
     rebuild_menu(&app, &state)
 }
 
+/// Tells the menu whether the focused window has a selection. The menu is only
+/// rebuilt when the answer changes, since a rebuild replaces the whole menu bar.
+#[tauri::command]
+fn set_has_selection(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    has_selection: bool,
+) -> Result<(), String> {
+    // The menu is shared, so only the focused window may speak for it. A
+    // background window's selection is cleared by an auto-reload, for one.
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    if state.has_selection.swap(has_selection, Ordering::SeqCst) == has_selection {
+        return Ok(());
+    }
+    rebuild_menu(&app, &state)
+}
+
 /// Right-click menu for the document, with the copy variants the native
 /// WebKit menu cannot offer.
 #[tauri::command]
@@ -213,8 +236,16 @@ fn rebuild_menu(app: &tauri::AppHandle, state: &State<'_, AppState>) -> Result<(
     let auto_update = state.auto_update.load(Ordering::SeqCst);
     let auto_reload = state.auto_reload.load(Ordering::SeqCst);
     let copy_markdown = state.copy_markdown.load(Ordering::SeqCst);
-    menu::install(app, &recent, auto_update, auto_reload, copy_markdown)
-        .map_err(|e| format!("Can't rebuild the menu: {e}"))
+    let has_selection = state.has_selection.load(Ordering::SeqCst);
+    menu::install(
+        app,
+        &recent,
+        auto_update,
+        auto_reload,
+        copy_markdown,
+        has_selection,
+    )
+    .map_err(|e| format!("Can't rebuild the menu: {e}"))
 }
 
 /// The window that menu actions and opened files belong to: the focused one,
@@ -353,12 +384,13 @@ pub fn run() {
             set_auto_update_checked,
             set_auto_reload_checked,
             set_copy_markdown_checked,
-            show_context_menu
+            show_context_menu,
+            set_has_selection
         ])
         .setup(|app| {
             // Built empty; the frontend repopulates it once it has read its
             // stored list, which happens before the window is shown.
-            menu::install(app.handle(), &[], true, true, false)?;
+            menu::install(app.handle(), &[], true, true, false, false)?;
             app.handle()
                 .on_menu_event(|app, event| menu::on_event(app, event.id().0.as_str()));
             if let Some(path) = file_from_args(std::env::args()) {
@@ -373,6 +405,11 @@ pub fn run() {
                 state.doc_dir.lock().unwrap().remove(label);
                 state.watchers.lock().unwrap().remove(label);
                 state.ready.lock().unwrap().remove(label);
+                // A closed window's selection is gone with it; without this the
+                // copy items would stay enabled on an app with no windows.
+                if state.has_selection.swap(false, Ordering::SeqCst) {
+                    let _ = rebuild_menu(window.app_handle(), &window.state::<AppState>());
+                }
             }
             // Closing the last window quits on Windows and Linux; on macOS the
             // app stays in the Dock, which is the platform convention.

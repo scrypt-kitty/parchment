@@ -22,6 +22,7 @@ pub fn install<R: Runtime>(
     auto_update: bool,
     auto_reload: bool,
     copy_markdown: bool,
+    has_selection: bool,
 ) -> tauri::Result<()> {
     let item = |id: &str, label: &str, accel: &str| {
         MenuItemBuilder::with_id(id, label)
@@ -72,12 +73,17 @@ pub fn install<R: Runtime>(
 
     let edit = SubmenuBuilder::new(app, "Edit")
         .item(&PredefinedMenuItem::copy(app, Some("Copy"))?)
-        .item(&item(
-            "copy-markdown",
-            "Copy as Markdown",
-            "CmdOrCtrl+Shift+C",
-        )?)
-        .item(&MenuItemBuilder::with_id("copy-styled", "Copy as Styled Text").build(app)?)
+        .item(
+            &MenuItemBuilder::with_id("copy-markdown", "Copy as Markdown")
+                .accelerator("CmdOrCtrl+Shift+C")
+                .enabled(has_selection)
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("copy-styled", "Copy as Styled Text")
+                .enabled(has_selection)
+                .build(app)?,
+        )
         .item(
             &CheckMenuItemBuilder::with_id("toggle-copy-markdown", "Copy as Markdown by Default")
                 .checked(copy_markdown)
