@@ -226,7 +226,12 @@ pub(crate) fn target_window<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
         .find(|w| w.is_focused().unwrap_or(false))
         .map(|w| w.label().to_string())
         .or_else(|| windows.contains_key("main").then(|| "main".to_string()))
-        .or_else(|| windows.keys().min().cloned())
+        .or_else(|| {
+            windows
+                .keys()
+                .min_by_key(|k| (k.len(), k.as_str()))
+                .cloned()
+        })
 }
 
 /// How far each new window is offset from the one it opens over, in logical

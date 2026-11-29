@@ -52,7 +52,7 @@ export function copyPayload(
 
 /** Rendered text of a node, without interface chrome and with block structure
  *  kept as line breaks. */
-export function plainText(node: Node): string {
+export function plainText(node: Node, startInPre = false): string {
   const out: string[] = [];
   const walk = (n: Node, inPre: boolean): void => {
     if (n.nodeType === Node.TEXT_NODE) {
@@ -79,12 +79,21 @@ export function plainText(node: Node): string {
     });
     if (BLOCKS.has(tag)) out.push("\n");
   };
-  walk(node, false);
-  return out
+  walk(node, startInPre);
+  const text = out
     .join("")
     .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/\n{3,}/g, "\n\n");
+  // Indentation is content inside preformatted text, so only trim around it.
+  return startInPre ? text.replace(/^\n+|\s+$/g, "") : text.trim();
+}
+
+/** True when a range lies inside preformatted text. A cloned fragment from
+ *  inside <pre> has no <pre> of its own, so this has to be asked of the range. */
+function insidePre(range: Range): boolean {
+  const node = range.commonAncestorContainer;
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return el?.closest("pre") != null;
 }
 
 export function selectionToStyled(range: Range): CopyPayload {
@@ -99,7 +108,7 @@ export function selectionToStyled(range: Range): CopyPayload {
     FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form"],
     FORBID_ATTR: ["srcset", "formaction"],
   });
-  return { html, text: plainText(holder) };
+  return { html, text: plainText(holder, insidePre(range)) };
 }
 
 function normalize(text: string): string {
@@ -136,7 +145,7 @@ export function selectionToMarkdown(range: Range, root: HTMLElement, source: str
     if (clipped.compareBoundaryPoints(Range.END_TO_END, bounds) > 0) {
       clipped.setEnd(bounds.endContainer, bounds.endOffset);
     }
-    const selectedText = plainText(clipped.cloneContents());
+    const selectedText = plainText(clipped.cloneContents(), insidePre(clipped));
     if (!selectedText) continue;
 
     const span = lineSpan(block);

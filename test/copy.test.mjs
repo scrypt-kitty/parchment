@@ -129,6 +129,17 @@ describe("copy as markdown", () => {
     assert.equal(out, "```\nx\n```");
   });
 
+  test("a partial selection inside a code block keeps its line breaks", () => {
+    const src = "```\nif x:\n    a = 1\n    b = 2\n```\n";
+    const root = mount(src);
+    const code = root.querySelector("code").firstChild;
+    const text = code.nodeValue;
+    const start = text.indexOf("    a");
+    const end = text.indexOf("\n", start + 1) + 1 + "    b = 2".length;
+    const out = selectionToMarkdown(selectBetween(code, start, code, end), root, src);
+    assert.equal(out, "    a = 1\n    b = 2");
+  });
+
   test("unmapped blocks come back as plain text", () => {
     const root = mount("<div>raw</div>\n");
     assert.equal(selectionToMarkdown(selectAll(root), root, "<div>raw</div>\n"), "raw");
@@ -157,6 +168,13 @@ describe("copy as styled text", () => {
     const { text } = selectionToStyled(selectAll(root));
     assert.match(text, /para one\n\npara two/);
     assert.match(text, /1\t2/);
+  });
+
+  test("styled plain text keeps line breaks for a partial code selection", () => {
+    const root = mount("```\none\ntwo\n```\n");
+    const code = root.querySelector("code").firstChild;
+    const { text } = selectionToStyled(selectBetween(code, 0, code, 7));
+    assert.equal(text, "one\ntwo");
   });
 
   test("sanitizes scripts out of the HTML flavor", () => {
@@ -192,6 +210,21 @@ describe("copy plumbing", () => {
     other.textContent = "elsewhere";
     document.body.appendChild(other);
     assert.equal(clampToRoot(selectAll(other), root), null);
+  });
+
+  test("prefs re-read zoom and theme changed by another window", () => {
+    localStorage.setItem("parchment.zoom", "5");
+    localStorage.setItem("parchment.theme", "dark");
+    prefs.reloadFromStorage();
+    prefs.applyZoom();
+    prefs.applyTheme();
+    assert.equal(document.documentElement.style.getPropertyValue("--zoom"), "1.25");
+    assert.equal(document.documentElement.dataset.theme, "dark");
+    localStorage.removeItem("parchment.zoom");
+    localStorage.removeItem("parchment.theme");
+    prefs.reloadFromStorage();
+    prefs.applyZoom();
+    prefs.applyTheme();
   });
 
   test("copy format preference defaults to styled and round-trips", () => {

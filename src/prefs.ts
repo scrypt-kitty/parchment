@@ -18,6 +18,13 @@ function clampStep(value: number): number {
   return Math.min(ZOOM_STEPS.length - 1, Math.max(0, Math.round(value)));
 }
 
+/** Re-reads zoom and theme from storage. Another window may have changed them,
+ *  and the cached values here only reflect this window's own changes. */
+export function reloadFromStorage(): void {
+  zoomStep = clampStep(Number(localStorage.getItem(ZOOM_KEY) ?? DEFAULT_STEP));
+  theme = (localStorage.getItem(THEME_KEY) as Theme | null) ?? "system";
+}
+
 export function applyZoom(): void {
   document.documentElement.style.setProperty("--zoom", String(ZOOM_STEPS[zoomStep]));
 }

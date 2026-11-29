@@ -461,6 +461,7 @@ const me = getCurrentWebviewWindow();
 // Preferences and the recent list live in localStorage, shared by every window;
 // the storage event is how a change in one reaches the rest.
 window.addEventListener("storage", (event) => {
+  prefs.reloadFromStorage();
   if (event.key === "parchment.zoom") prefs.applyZoom();
   else if (event.key === "parchment.theme") prefs.applyTheme();
   else if (event.key === "parchment.wide") prefs.applyWide();
