@@ -176,9 +176,15 @@ fn set_recent_files(
 #[tauri::command]
 fn set_has_selection(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     has_selection: bool,
 ) -> Result<(), String> {
+    // The menu is shared, so only the focused window may speak for it. A
+    // background window's selection is cleared by an auto-reload, for one.
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
     if state.has_selection.swap(has_selection, Ordering::SeqCst) == has_selection {
         return Ok(());
     }
@@ -399,6 +405,11 @@ pub fn run() {
                 state.doc_dir.lock().unwrap().remove(label);
                 state.watchers.lock().unwrap().remove(label);
                 state.ready.lock().unwrap().remove(label);
+                // A closed window's selection is gone with it; without this the
+                // copy items would stay enabled on an app with no windows.
+                if state.has_selection.swap(false, Ordering::SeqCst) {
+                    let _ = rebuild_menu(window.app_handle(), &window.state::<AppState>());
+                }
             }
             // Closing the last window quits on Windows and Linux; on macOS the
             // app stays in the Dock, which is the platform convention.

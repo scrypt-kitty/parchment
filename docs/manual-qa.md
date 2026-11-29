@@ -86,6 +86,8 @@ static JSON. That the plugin then honours it is not observable without a window.
       formatted.
 - [ ] With nothing selected, *Edit → Copy as Markdown* and *Copy as Styled Text* are greyed out;
       select text and they enable. Switch to a window with no selection: greyed again.
+      With text selected in one window, let a file change on disk in another (auto-reload):
+      the menu must not go grey. Close a window that has a selection: greyed again.
 - [ ] Select All then copy: whole source in Markdown mode, whole document in styled.
 - [ ] Copy inside the find box is unaffected.
 
