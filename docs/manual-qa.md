@@ -84,6 +84,8 @@ static JSON. That the plugin then honours it is not observable without a window.
 - [ ] *Edit → Copy as Markdown by Default* on: a plain Cmd/Ctrl+C and the
       right-click Copy now paste Markdown. *Copy as Styled Text* still pastes
       formatted.
+- [ ] With nothing selected, *Edit → Copy as Markdown* and *Copy as Styled Text* are greyed out;
+      select text and they enable. Switch to a window with no selection: greyed again.
 - [ ] Select All then copy: whole source in Markdown mode, whole document in styled.
 - [ ] Copy inside the find box is unaffected.
 
