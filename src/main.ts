@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
-import { render } from "./render";
+import { render, resolveAnchor } from "./render";
 import * as toc from "./toc";
 import * as find from "./find";
 import * as prefs from "./prefs";
@@ -398,7 +398,7 @@ doc.addEventListener("click", async (event) => {
 
   if (href.startsWith("#")) {
     event.preventDefault();
-    document.getElementById(href.slice(1))?.scrollIntoView({ behavior: "smooth", block: "start" });
+    resolveAnchor(href.slice(1))?.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
 

@@ -27,6 +27,46 @@ describe("headings and anchors", () => {
     );
   });
 
+  test("a heading whose slug names a document property keeps an id", () => {
+    const { html, headings } = render("# Title\n\n## Name\n\n## Plain\n", "");
+    assert.deepEqual(
+      headings.map((h) => h.id),
+      ["user-content-title", "user-content-name", "plain"],
+    );
+    assert.match(html, /<h1 id="user-content-title"/);
+  });
+
+  test("duplicate headings with a colliding slug stay unique", () => {
+    const { headings } = render("# Title\n\n# Title\n\n# Title\n", "");
+    assert.deepEqual(
+      headings.map((h) => h.id),
+      ["user-content-title", "user-content-title-1", "user-content-title-2"],
+    );
+  });
+
+  test("a form-only property name is also prefixed", () => {
+    const { headings } = render("# Action\n\n# Method\n", "");
+    assert.deepEqual(
+      headings.map((h) => h.id),
+      ["user-content-action", "user-content-method"],
+    );
+  });
+
+  test("a raw id that names a document property is still stripped", () => {
+    const out = render('<h2 id="title">raw</h2>\n', "").html;
+    assert.doesNotMatch(out, /id="title"/);
+  });
+
+  test("in-page links to a prefixed heading still resolve", async () => {
+    const { resolveAnchor } = await import("../src/render.ts");
+    const holder = document.createElement("div");
+    holder.innerHTML = render("# Title\n\n[go](#title)\n", "").html;
+    document.body.appendChild(holder);
+    assert.equal(resolveAnchor("title")?.tagName, "H1");
+    assert.equal(resolveAnchor("nope"), null);
+    holder.remove();
+  });
+
   test("heading text excludes the injected permalink glyph", () => {
     const { headings } = render("## Getting Started\n", "");
     assert.equal(headings[0].text, "Getting Started");
