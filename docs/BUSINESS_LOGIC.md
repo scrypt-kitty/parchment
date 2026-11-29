@@ -1,0 +1,101 @@
+# Parchment: business logic and design decisions
+
+Written for whoever plans a change to Parchment (a person, or the `parchment-dev` skill): what the product is for, the
+decisions already made, why, and what to check before changing one. "Business logic" means the rules about what Parchment
+does for the reader, not how the code does it. A change that makes or reverses a decision edits this file in the same PR.
+"Unverified" means not yet seen working in a real build; say so instead of claiming it works.
+
+## 1. What Parchment is for
+
+Open a Markdown file and read it. No editor, no account, no sync, no telemetry. It is the open-source answer to closed
+viewers in the same category, so "you can read every line that runs on your machine" is part of the product. Targets:
+macOS, Windows, Linux. Releases are unsigned by design (no revenue to pay for certificates).
+
+## 2. Vocabulary
+
+| Term | Meaning |
+|---|---|
+| Document | The Markdown file open in a window. Re-read from disk on every load; never cached. |
+| Start screen | A window with no document: drop zone plus the recent list. |
+| Styled copy | A copy that puts clean HTML and rendered plain text on the clipboard. |
+| Markdown copy | A copy that puts Markdown source on the clipboard. |
+| Dev build | `Parchment Dev.app`, a separately named and identified build used for QA (section 8). |
+
+## 3. Privacy and the document boundary
+
+**D1. A document is untrusted input.** HTML in it is sanitized (DOMPurify); script, style, iframe, object, embed and form are
+forbidden. Why: Parchment renders files the user did not write.
+
+**D2. Images load only from the document's own folder, per window.** The `mdasset://` scheme resolves a request against the
+directory of the document open in the window that asked, canonicalizes both sides, and refuses anything outside. A window with
+no document is served nothing. Why: a document must not read arbitrary files, and one window must not read another's folder.
+
+**D3. The only network host is `api.github.com`, for the update check.** It reads the latest release tag and offers a link;
+Parchment never downloads or installs anything. The check can be turned off. Why: no networking libraries in the binary and one
+auditable CSP line.
+
+**D4. Capabilities stay minimal.** Windows are `main` plus `w*` (windows opened by File > New Window); the extra windows load the
+same bundled page and get exactly the same permissions. A new permission needs a reason written in the PR.
+
+## 4. Copying
+
+**D5. A plain Copy gives styled text by default.** The window shows rendered text, so Cmd/Ctrl+C and the right-click Copy hand a
+rich-text target formatted content with a clean plain-text fallback. Why: pasting `#` and "Copy" into a rich editor was the
+complaint that started this.
+
+**D6. Interface chrome is never copied.** The heading permalink glyph and the code-block "Copy" button are not selectable.
+
+**D7. Copy as Markdown is exact for whole blocks, plain text for partial ones.** Top-level blocks carry the source line range
+they came from; a fully selected block copies its exact source lines. A block selected only in part copies the selected rendered
+text, because inline syntax cannot be recovered for half a paragraph, and copying the whole block would copy more than was
+selected. Indentation inside code is preserved either way.
+
+**D8. The user picks the default.** Edit > "Copy as Markdown by Default" switches what a plain Copy does; "Copy as Markdown"
+(Cmd/Ctrl+Shift+C) and "Copy as Styled Text" always do their own format.
+
+**D9. The document gets its own right-click menu.** WebKit's native menu cannot be extended, so inside the document it is
+replaced with Copy, Copy as Markdown, Copy as Styled Text and Select All. Cost: Look Up, Translate, Share and Services are not
+offered there. Text fields keep the native menu. Do not hide this trade-off.
+
+## 5. Windows
+
+**D10. File > New Window (Cmd/Ctrl+N) opens a start screen,** staggered 28 px down and to the left of the focused window so a
+second window is visibly there. If the offset would leave the screen it restarts near the top-right corner.
+
+**D11. Menu actions and opened files go to the focused window.** Zoom, theme, wide view and the recent list are shared through
+local storage, so a change in one window reaches the others.
+
+**D12. One click, one action.** Menu handlers are registered once at startup. Registering them on each menu rebuild runs an
+action once per rebuild (one New Window click opened six windows).
+
+**D13. Closing the last window keeps the app alive on macOS,** which is what keeps recent documents reachable from the Dock;
+Cmd+Q still quits. On Windows and Linux closing the last window quits.
+
+## 6. Recents
+
+**D14. Recents are paths only, never contents,** kept in local storage and mirrored to the native Open Recent submenu.
+
+**D15. On macOS the list is also handed to the system** so it appears in the Dock menu. Clicking one arrives as an ordinary
+open-file event. An empty list clears the system's list; a non-empty list is only added to (clearing first raced and left the
+list empty).
+
+## 7. Releases
+
+**D16. The version lives in four files that must agree** (`package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`);
+`scripts/check-versions.sh` gates it and the Bump version workflow changes it. The tag build refuses to run on a mismatch.
+
+**D17. Advisory checks gate every PR** (`npm audit`, `cargo audit`, `cargo deny`). A new advisory fails unrelated PRs; fix it with
+a lockfile-only commit.
+
+## 8. Testing and QA include the Dev build
+
+**D18. Before a change is called done, the Dev build is installed next to the release and exercised.** `npm test` proves the
+renderer; it does not prove windows, menus, the clipboard, Dock recents or quitting. `Parchment Dev` has its own name and
+identifier (`io.parchment.viewer.dev`) so it never touches the real install's settings, recents or single-instance lock.
+Build and install steps are in `CONTRIBUTING.md`; the checklist is `docs/manual-qa.md`. A claim that something works on
+Windows or Linux needs a run there; CI only compiles them.
+
+## 9. Known gaps
+
+- Open With on several files at once opens only the last one.
+- Edit > Copy as Markdown / Styled Text are not greyed out with no selection (the right-click versions are).

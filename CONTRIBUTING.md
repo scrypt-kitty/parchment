@@ -19,6 +19,26 @@ TypeScript type check, `cargo fmt --check`, and `cargo clippy -D warnings`. If
 it passes locally, CI should agree. If it does not, that is a bug in the setup
 and worth reporting on its own.
 
+## Testing and QA include installing the Dev build
+
+`npm run validate` does not prove the app: windows, menus, the clipboard, Dock
+recents and quitting only show up in a real bundle. Before a change is called
+done, install the Dev build next to your normal install and exercise it. It has
+its own name and identifier, so it never touches your real settings or recents.
+
+```sh
+. ~/.cargo/env                      # if cargo is not on your PATH
+npx tauri build --bundles app --config '{"productName":"Parchment Dev","identifier":"io.parchment.viewer.dev"}'
+cp -R "src-tauri/target/release/bundle/macos/Parchment Dev.app" /Applications/
+xattr -dr com.apple.quarantine "/Applications/Parchment Dev.app"
+```
+
+Then work through the relevant sections of [`docs/manual-qa.md`](docs/manual-qa.md).
+`npm start` is fine for quick iteration but is not a bundle, so it has no Dock
+recents or file associations. Delete the Dev app once the release it was testing
+has shipped. The product decisions behind the behaviour are in
+[`docs/BUSINESS_LOGIC.md`](docs/BUSINESS_LOGIC.md).
+
 To eyeball a rendering change without launching the app:
 
 ```sh
