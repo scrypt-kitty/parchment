@@ -4,6 +4,7 @@ import "./render.test.mjs";
 import "./copy.test.mjs";
 import "./update.test.mjs";
 import "./capabilities.test.mjs";
+import "./tauri-versions.test.mjs";
 
 import { run } from "./runner.mjs";
 
