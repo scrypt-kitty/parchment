@@ -36,6 +36,27 @@ describe("headings and anchors", () => {
     assert.match(html, /<h1 id="user-content-title"/);
   });
 
+  test("duplicate headings with a colliding slug stay unique", () => {
+    const { headings } = render("# Title\n\n# Title\n\n# Title\n", "");
+    assert.deepEqual(
+      headings.map((h) => h.id),
+      ["user-content-title", "user-content-title-1", "user-content-title-2"],
+    );
+  });
+
+  test("a form-only property name is also prefixed", () => {
+    const { headings } = render("# Action\n\n# Method\n", "");
+    assert.deepEqual(
+      headings.map((h) => h.id),
+      ["user-content-action", "user-content-method"],
+    );
+  });
+
+  test("a raw id that names a document property is still stripped", () => {
+    const out = render('<h2 id="title">raw</h2>\n', "").html;
+    assert.doesNotMatch(out, /id="title"/);
+  });
+
   test("in-page links to a prefixed heading still resolve", async () => {
     const { resolveAnchor } = await import("../src/render.ts");
     const holder = document.createElement("div");
