@@ -106,6 +106,9 @@
   text-decoration: none;
   opacity: 0;
   font-weight: 400;
+  /* Interface chrome, not content: never part of a selection or a copy. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .markdown-body h1:hover .heading-anchor,
@@ -284,6 +287,8 @@
   border: 1px solid var(--border-default);
   border-radius: 5px;
   cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
   opacity: 0;
   transition: opacity 0.1s ease-in-out;
 }

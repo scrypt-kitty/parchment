@@ -1,31 +1,42 @@
 mod assets;
+#[cfg(target_os = "macos")]
+mod dock;
 mod menu;
 mod watcher;
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_os = "macos"))]
-use tauri::WindowEvent;
-use tauri::{Emitter, Manager, State};
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 
 /// Everything the Rust side needs to remember between calls. Deliberately small:
 /// the document itself is never cached, it is re-read from disk on every load so
 /// what you see is always what is on disk.
 #[derive(Default)]
 pub struct AppState {
-    /// Directory of the open document. The custom asset protocol refuses to
-    /// serve anything outside it.
-    doc_dir: Mutex<Option<PathBuf>>,
+    /// Directory of the document open in each window, keyed by window label.
+    /// The custom asset protocol refuses to serve anything outside the
+    /// requesting window's own directory.
+    doc_dir: Mutex<HashMap<String, PathBuf>>,
     /// A file the OS asked us to open before the webview was listening.
     pending: Mutex<Option<PathBuf>>,
-    /// Set once the frontend has registered its event listeners. Until then an
+    /// Windows whose frontend has registered its event listeners. Until then an
     /// emitted `open-file` would be delivered into the void, so files are parked
     /// in `pending` instead.
-    ready: AtomicBool,
-    watcher: Mutex<watcher::Watch>,
+    ready: Mutex<HashSet<String>>,
+    /// Set once any window has finished loading. Before that, a file the OS
+    /// hands over is parked rather than given a window of its own, because the
+    /// configured first window has not been created yet.
+    started: AtomicBool,
+    /// One live-reload watcher per window.
+    watchers: Mutex<HashMap<String, watcher::Watch>>,
+    /// Source of unique labels for windows opened with File > New Window.
+    window_seq: AtomicUsize,
     /// Mirrors the frontend's recent-files list so the native Open Recent
     /// submenu can be rebuilt from it. Paths only — never contents.
     recent: Mutex<Vec<RecentFile>>,
@@ -35,6 +46,9 @@ pub struct AppState {
     /// Whether a document that changes on disk reloads by itself, or waits to
     /// be reloaded from the prompt.
     auto_reload: AtomicBool,
+    /// Whether a plain Copy puts Markdown source on the clipboard instead of
+    /// styled text.
+    copy_markdown: AtomicBool,
 }
 
 /// One entry of the Open Recent submenu.
@@ -56,6 +70,7 @@ pub struct Document {
 #[tauri::command]
 fn load_document(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     path: String,
 ) -> Result<Document, String> {
@@ -88,8 +103,19 @@ fn load_document(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Untitled".into());
 
-    *state.doc_dir.lock().unwrap() = Some(dir.clone());
-    state.watcher.lock().unwrap().watch(app, &path);
+    let label = window.label().to_string();
+    state
+        .doc_dir
+        .lock()
+        .unwrap()
+        .insert(label.clone(), dir.clone());
+    state
+        .watchers
+        .lock()
+        .unwrap()
+        .entry(label.clone())
+        .or_default()
+        .watch(app, &label, &path);
 
     Ok(Document {
         path: path.to_string_lossy().into_owned(),
@@ -113,8 +139,13 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
 /// Called once at startup. Doubles as the frontend's "I am listening now"
 /// signal, which is why it flips `ready`.
 #[tauri::command]
-fn take_pending_file(state: State<'_, AppState>) -> Option<String> {
-    state.ready.store(true, Ordering::SeqCst);
+fn take_pending_file(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Option<String> {
+    state
+        .ready
+        .lock()
+        .unwrap()
+        .insert(window.label().to_string());
+    state.started.store(true, Ordering::SeqCst);
     state
         .pending
         .lock()
@@ -131,8 +162,17 @@ fn set_recent_files(
     state: State<'_, AppState>,
     files: Vec<RecentFile>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    dock::sync_recents(&app, files.iter().map(|f| f.path.clone()).collect());
     *state.recent.lock().unwrap() = files;
     rebuild_menu(&app, &state)
+}
+
+/// Right-click menu for the document, with the copy variants the native
+/// WebKit menu cannot offer.
+#[tauri::command]
+fn show_context_menu(window: tauri::Window, has_selection: bool) -> Result<(), String> {
+    menu::popup_context(&window, has_selection).map_err(|e| format!("Can't show the menu: {e}"))
 }
 
 /// Syncs the checked state of "Check Automatically" with the stored preference.
@@ -157,21 +197,114 @@ fn set_auto_reload_checked(
     rebuild_menu(&app, &state)
 }
 
+/// Syncs the checked state of "Copy as Markdown by Default" with the stored preference.
+#[tauri::command]
+fn set_copy_markdown_checked(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.copy_markdown.store(enabled, Ordering::SeqCst);
+    rebuild_menu(&app, &state)
+}
+
 fn rebuild_menu(app: &tauri::AppHandle, state: &State<'_, AppState>) -> Result<(), String> {
     let recent = state.recent.lock().unwrap().clone();
     let auto_update = state.auto_update.load(Ordering::SeqCst);
     let auto_reload = state.auto_reload.load(Ordering::SeqCst);
-    menu::install(app, &recent, auto_update, auto_reload)
+    let copy_markdown = state.copy_markdown.load(Ordering::SeqCst);
+    menu::install(app, &recent, auto_update, auto_reload, copy_markdown)
         .map_err(|e| format!("Can't rebuild the menu: {e}"))
 }
 
-/// Route a file to the webview if it can receive it, otherwise park it.
-fn deliver(app: &tauri::AppHandle, path: PathBuf) {
+/// The window that menu actions and opened files belong to: the focused one,
+/// else the original, else whichever exists.
+pub(crate) fn target_window<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let windows = app.webview_windows();
+    windows
+        .values()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .map(|w| w.label().to_string())
+        .or_else(|| windows.contains_key("main").then(|| "main".to_string()))
+        .or_else(|| windows.keys().min().cloned())
+}
+
+/// How far each new window is offset from the one it opens over, in logical
+/// pixels, so the stack is visibly more than one window.
+const CASCADE: f64 = 28.0;
+
+/// Opens an additional, empty window showing the start screen, staggered down
+/// and to the left of the focused one. With no window to follow it is
+/// centered; if the offset would push it off the screen it restarts near the
+/// top-right corner.
+pub(crate) fn new_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    const WIDTH: f64 = 1000.0;
+    const HEIGHT: f64 = 760.0;
+
+    let n = app
+        .state::<AppState>()
+        .window_seq
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
+    let mut builder =
+        WebviewWindowBuilder::new(app, format!("w{n}"), WebviewUrl::App("index.html".into()))
+            .title("Parchment")
+            .inner_size(WIDTH, HEIGHT)
+            .min_inner_size(420.0, 320.0)
+            .visible(false);
+
+    let anchor = target_window(app).and_then(|label| app.get_webview_window(&label));
+    builder = match anchor.and_then(|w| cascade_origin(&w, WIDTH, HEIGHT)) {
+        Some((x, y)) => builder.position(x, y),
+        None => builder.center(),
+    };
+    builder.build()?;
+    Ok(())
+}
+
+/// Logical top-left for a window opening over `anchor`.
+fn cascade_origin<R: Runtime>(
+    anchor: &tauri::WebviewWindow<R>,
+    width: f64,
+    height: f64,
+) -> Option<(f64, f64)> {
+    let scale = anchor.scale_factor().ok()?;
+    let pos = anchor.outer_position().ok()?.to_logical::<f64>(scale);
+    let (x, y) = (pos.x - CASCADE, pos.y + CASCADE);
+
+    let monitor = anchor.current_monitor().ok().flatten()?;
+    let origin = monitor.position().to_logical::<f64>(scale);
+    let size = monitor.size().to_logical::<f64>(scale);
+    let fits = x >= origin.x && y + height <= origin.y + size.height;
+
+    Some(if fits {
+        (x, y)
+    } else {
+        (
+            origin.x + (size.width - width - CASCADE).max(0.0),
+            origin.y + CASCADE * 2.0,
+        )
+    })
+}
+
+/// Route a file to a window that can receive it, otherwise park it and make
+/// sure there is a window to take it.
+fn deliver(app: &AppHandle, path: PathBuf) {
     let state = app.state::<AppState>();
-    if state.ready.load(Ordering::SeqCst) && app.emit("open-file", path.to_string_lossy()).is_ok() {
-        return;
+    if let Some(label) = target_window(app) {
+        let ready = state.ready.lock().unwrap().contains(&label);
+        if ready
+            && app
+                .emit_to(label.as_str(), "open-file", path.to_string_lossy())
+                .is_ok()
+        {
+            return;
+        }
     }
     *state.pending.lock().unwrap() = Some(path);
+    if state.started.load(Ordering::SeqCst) && app.webview_windows().is_empty() {
+        let _ = new_window(app);
+    }
 }
 
 /// First real file among the process arguments, skipping argv[0].
@@ -192,7 +325,7 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = target_window(app).and_then(|l| app.get_webview_window(&l)) {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
@@ -213,25 +346,37 @@ pub fn run() {
             take_pending_file,
             set_recent_files,
             set_auto_update_checked,
-            set_auto_reload_checked
+            set_auto_reload_checked,
+            set_copy_markdown_checked,
+            show_context_menu
         ])
         .setup(|app| {
             // Built empty; the frontend repopulates it once it has read its
             // stored list, which happens before the window is shown.
-            menu::install(app.handle(), &[], true, true)?;
+            menu::install(app.handle(), &[], true, true, false)?;
+            app.handle()
+                .on_menu_event(|app, event| menu::on_event(app, event.id().0.as_str()));
             if let Some(path) = file_from_args(std::env::args()) {
                 *app.state::<AppState>().pending.lock().unwrap() = Some(path);
             }
             Ok(())
         })
-        .on_window_event(|_window, event| {
-            // Closing the only window quits on Windows and Linux; on macOS the
+        .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event {
+                let state = window.state::<AppState>();
+                let label = window.label();
+                state.doc_dir.lock().unwrap().remove(label);
+                state.watchers.lock().unwrap().remove(label);
+                state.ready.lock().unwrap().remove(label);
+            }
+            // Closing the last window quits on Windows and Linux; on macOS the
             // app stays in the Dock, which is the platform convention.
             #[cfg(not(target_os = "macos"))]
             if let WindowEvent::CloseRequested { .. } = event {
-                _window.app_handle().exit(0);
+                if window.app_handle().webview_windows().len() <= 1 {
+                    window.app_handle().exit(0);
+                }
             }
-            let _ = event;
         })
         .build(tauri::generate_context!())
         .expect("failed to start Parchment");
@@ -244,6 +389,29 @@ pub fn run() {
                 if let Ok(path) = url.to_file_path() {
                     deliver(_app, path);
                 }
+            }
+        }
+        // Closing the last window must not quit: the app stays in the Dock so
+        // its recent documents remain reachable. An explicit quit (Cmd+Q, or
+        // `exit()`) carries an exit code and is left alone.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::ExitRequested {
+            api, code: None, ..
+        } = &_event
+        {
+            api.prevent_exit();
+        }
+        // Clicking the Dock icon after the last window was closed.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } = &_event
+        {
+            // Minimized or hidden windows also report as not visible; only a
+            // truly empty app gets a fresh window.
+            if _app.webview_windows().is_empty() {
+                let _ = new_window(_app);
             }
         }
     });

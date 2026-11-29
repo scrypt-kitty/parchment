@@ -7,11 +7,12 @@
 //! threading the runtime generic through application state for no real gain —
 //! rebuilding a menu of this size is cheap.
 
+use tauri::menu::ContextMenu;
 use tauri::menu::{
     AboutMetadata, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem,
     SubmenuBuilder,
 };
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
 use crate::RecentFile;
 
@@ -20,6 +21,7 @@ pub fn install<R: Runtime>(
     recent: &[RecentFile],
     auto_update: bool,
     auto_reload: bool,
+    copy_markdown: bool,
 ) -> tauri::Result<()> {
     let item = |id: &str, label: &str, accel: &str| {
         MenuItemBuilder::with_id(id, label)
@@ -50,6 +52,7 @@ pub fn install<R: Runtime>(
     let open_recent = open_recent.build()?;
 
     let file = SubmenuBuilder::new(app, "File")
+        .item(&item("new-window", "New Window", "CmdOrCtrl+N")?)
         .item(&item("open", "Open…", "CmdOrCtrl+O")?)
         .item(&open_recent)
         .item(&item("reload", "Reload from Disk", "CmdOrCtrl+R")?)
@@ -69,6 +72,17 @@ pub fn install<R: Runtime>(
 
     let edit = SubmenuBuilder::new(app, "Edit")
         .item(&PredefinedMenuItem::copy(app, Some("Copy"))?)
+        .item(&item(
+            "copy-markdown",
+            "Copy as Markdown",
+            "CmdOrCtrl+Shift+C",
+        )?)
+        .item(&MenuItemBuilder::with_id("copy-styled", "Copy as Styled Text").build(app)?)
+        .item(
+            &CheckMenuItemBuilder::with_id("toggle-copy-markdown", "Copy as Markdown by Default")
+                .checked(copy_markdown)
+                .build(app)?,
+        )
         .item(&PredefinedMenuItem::select_all(app, Some("Select All"))?)
         .separator()
         .item(&item("find", "Find…", "CmdOrCtrl+F")?)
@@ -171,9 +185,39 @@ pub fn install<R: Runtime>(
 
     app.set_menu(menu.build()?)?;
 
-    app.on_menu_event(|app, event| {
-        let _ = app.emit("menu-action", event.id().0.as_str());
-    });
-
     Ok(())
+}
+
+/// Pops up the document's right-click menu at the pointer.
+pub fn popup_context<R: Runtime>(window: &Window<R>, has_selection: bool) -> tauri::Result<()> {
+    let app = window.app_handle();
+    let menu = MenuBuilder::new(app)
+        .item(&PredefinedMenuItem::copy(app, Some("Copy"))?)
+        .item(
+            &MenuItemBuilder::with_id("copy-markdown", "Copy as Markdown")
+                .enabled(has_selection)
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("copy-styled", "Copy as Styled Text")
+                .enabled(has_selection)
+                .build(app)?,
+        )
+        .separator()
+        .item(&PredefinedMenuItem::select_all(app, Some("Select All"))?)
+        .build()?;
+    menu.popup(window.clone())
+}
+
+/// Handles a click on any menu item, app menu or popup alike.
+///
+/// Registered exactly once at startup. `install` runs on every menu rebuild,
+/// and registering there stacked a new handler each time, so one click ran
+/// the handler once per rebuild — a New Window click opened six windows.
+pub fn on_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    if id == "new-window" {
+        let _ = crate::new_window(app);
+    } else if let Some(label) = crate::target_window(app) {
+        let _ = app.emit_to(label.as_str(), "menu-action", id);
+    }
 }

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -11,6 +11,8 @@ import * as find from "./find";
 import * as prefs from "./prefs";
 import * as recent from "./recent";
 import * as update from "./update";
+import { clampToRoot, copyPayload } from "./copy";
+import type { CopyFormat } from "./prefs";
 import "./styles/app.css";
 import "./styles/markdown.css";
 import "./styles/code.css";
@@ -35,6 +37,7 @@ const reloadText = document.getElementById("reload-text") as HTMLElement;
 const MARKDOWN_EXTENSIONS = ["md", "markdown", "mdown", "mkd", "mdx", "txt"];
 
 let currentPath: string | null = null;
+let currentSource = "";
 
 /* ---------------------------------------------------------------- documents */
 
@@ -55,6 +58,7 @@ async function openPath(path: string, preserveScroll = false): Promise<void> {
       ? scroller.scrollTop / (scroller.scrollHeight - scroller.clientHeight)
       : 0;
 
+  currentSource = payload.content;
   const { html, headings } = render(payload.content, payload.dir);
   doc.innerHTML = html;
   clearError();
@@ -171,6 +175,10 @@ async function exportHtml(): Promise<void> {
 
   const body = doc.cloneNode(true) as HTMLElement;
   for (const button of body.querySelectorAll(".copy-code")) button.remove();
+  for (const el of body.querySelectorAll("[data-sl], [data-el]")) {
+    el.removeAttribute("data-sl");
+    el.removeAttribute("data-el");
+  }
 
   const page = `<!doctype html>
 <html lang="en" data-theme="${prefs.getTheme()}" data-wide="${prefs.wideEnabled() ? "1" : "0"}">
@@ -313,9 +321,60 @@ async function handleMenu(action: string): Promise<void> {
       prefs.setTocEnabled(next);
       break;
     }
+    case "copy-markdown":
+      copyAs("markdown");
+      break;
+    case "copy-styled":
+      copyAs("styled");
+      break;
+    case "toggle-copy-markdown": {
+      const next = prefs.copyFormat() === "markdown" ? "styled" : "markdown";
+      prefs.setCopyFormat(next);
+      await invoke("set_copy_markdown_checked", { enabled: next === "markdown" }).catch(() => undefined);
+      break;
+    }
     case "toggle-wide":
       prefs.setWideEnabled(!prefs.wideEnabled());
       break;
+  }
+}
+
+/* --------------------------------------------------------------------- copy */
+
+/** Set for the duration of a menu-driven copy that overrides the preference. */
+let copyOverride: CopyFormat | null = null;
+
+function selectedRange(): Range | null {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  return clampToRoot(selection.getRangeAt(0), doc);
+}
+
+/** Handles Cmd/Ctrl+C and the context-menu Copy alike. Anything outside the
+ *  document (the find box, for instance) keeps the native behaviour. */
+document.addEventListener("copy", (event) => {
+  const range = selectedRange();
+  if (!range || !event.clipboardData) return;
+  const format = copyOverride ?? prefs.copyFormat();
+  const payload = copyPayload(format, range, doc, currentSource);
+  event.clipboardData.setData("text/plain", payload.text);
+  if (payload.html) event.clipboardData.setData("text/html", payload.html);
+  event.preventDefault();
+});
+
+/** The native WebKit menu cannot be extended, so the document gets its own
+ *  right-click menu from Rust. Everywhere else keeps the native one. */
+doc.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+  void invoke("show_context_menu", { hasSelection: selectedRange() !== null });
+});
+
+function copyAs(format: CopyFormat): void {
+  copyOverride = format;
+  try {
+    document.execCommand("copy");
+  } finally {
+    copyOverride = null;
   }
 }
 
@@ -395,15 +454,28 @@ async function initDragDrop(): Promise<void> {
 
 /* ---------------------------------------------------------------- bootstrap */
 
+/** Per-window listener: with several windows open, a bare `listen` would also
+ *  receive events addressed to the others. */
+const me = getCurrentWebviewWindow();
+
+// Preferences and the recent list live in localStorage, shared by every window;
+// the storage event is how a change in one reaches the rest.
+window.addEventListener("storage", (event) => {
+  if (event.key === "parchment.zoom") prefs.applyZoom();
+  else if (event.key === "parchment.theme") prefs.applyTheme();
+  else if (event.key === "parchment.wide") prefs.applyWide();
+  else if (event.key === "parchment.recent") recent.render(recentList, (path) => void openPath(path));
+});
+
 async function main(): Promise<void> {
   prefs.applyZoom();
   prefs.applyTheme();
   prefs.applyWide();
   toc.setVisible(prefs.tocEnabled());
 
-  await listen<string>("menu-action", (event) => void handleMenu(event.payload));
-  await listen<string>("open-file", (event) => void openPath(event.payload));
-  await listen<string>("document-changed", (event) => {
+  await me.listen<string>("menu-action", (event) => void handleMenu(event.payload));
+  await me.listen<string>("open-file", (event) => void openPath(event.payload));
+  await me.listen<string>("document-changed", (event) => {
     void handleDocumentChanged(event.payload);
   });
 
@@ -412,6 +484,7 @@ async function main(): Promise<void> {
   await syncRecent(recent.list());
   await invoke("set_auto_update_checked", { enabled: update.isEnabled() }).catch(() => undefined);
   await invoke("set_auto_reload_checked", { enabled: prefs.autoReloadEnabled() }).catch(() => undefined);
+  await invoke("set_copy_markdown_checked", { enabled: prefs.copyFormat() === "markdown" }).catch(() => undefined);
 
   // Rust holds any path passed via CLI args or a macOS "Open With" launch that
   // arrived before the webview finished loading.
