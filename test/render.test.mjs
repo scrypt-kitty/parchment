@@ -27,6 +27,25 @@ describe("headings and anchors", () => {
     );
   });
 
+  test("a heading whose slug names a document property keeps an id", () => {
+    const { html, headings } = render("# Title\n\n## Name\n\n## Plain\n", "");
+    assert.deepEqual(
+      headings.map((h) => h.id),
+      ["user-content-title", "user-content-name", "plain"],
+    );
+    assert.match(html, /<h1 id="user-content-title"/);
+  });
+
+  test("in-page links to a prefixed heading still resolve", async () => {
+    const { resolveAnchor } = await import("../src/render.ts");
+    const holder = document.createElement("div");
+    holder.innerHTML = render("# Title\n\n[go](#title)\n", "").html;
+    document.body.appendChild(holder);
+    assert.equal(resolveAnchor("title")?.tagName, "H1");
+    assert.equal(resolveAnchor("nope"), null);
+    holder.remove();
+  });
+
   test("heading text excludes the injected permalink glyph", () => {
     const { headings } = render("## Getting Started\n", "");
     assert.equal(headings[0].text, "Getting Started");

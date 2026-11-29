@@ -61,11 +61,29 @@ md.core.ruler.push("source_lines", (state) => {
  *  reads as an innocent-looking range that silently swallows every ASCII
  *  letter and digit. */
 function slug(text: string): string {
-  return text
+  const base = text
     .trim()
     .toLowerCase()
     .replace(/[\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&()*+,./:;<=>?@[\]^`{|}~]/g, "")
     .replace(/\s+/g, "-");
+  return clobbers(base) ? CLOBBER_PREFIX + base : base;
+}
+
+/** DOMPurify drops an `id` that names a property of `document` or of a form
+ *  (a "Title" heading would become `id="title"`, which is `document.title`),
+ *  to stop a document clobbering the page's own globals. A heading that
+ *  collides gets this prefix instead, the same remedy GitHub uses, so it keeps
+ *  an id and still shows up in the outline. */
+const CLOBBER_PREFIX = "user-content-";
+
+function clobbers(id: string): boolean {
+  return id in document || id in document.createElement("form");
+}
+
+/** Finds the element an in-page link points at. Links in the source say
+ *  `#title`; the heading's id may carry the clobber prefix. */
+export function resolveAnchor(id: string): HTMLElement | null {
+  return document.getElementById(id) ?? document.getElementById(CLOBBER_PREFIX + id);
 }
 
 /** Sanitizer must let our own asset scheme through; DOMPurify rejects unknown
