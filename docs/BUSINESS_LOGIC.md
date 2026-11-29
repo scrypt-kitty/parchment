@@ -26,8 +26,9 @@ macOS, Windows, Linux. Releases are unsigned by design (no revenue to pay for ce
 **D1. A document is untrusted input.** HTML in it is sanitized (DOMPurify); script, style, iframe, object, embed and form are
 forbidden. Why: Parchment renders files the user did not write.
 
-**D2. Images load only from the document's own folder, per window.** The `mdasset://` scheme resolves a request against the
-directory of the document open in the window that asked, canonicalizes both sides, and refuses anything outside. A window with
+**D2. Images and media load only from the document's own folder (subfolders included), per window.** The `mdasset://` scheme
+resolves a request against the directory of the document open in the window that asked, canonicalizes both sides, and refuses
+anything outside. A window with
 no document is served nothing. Why: a document must not read arbitrary files, and one window must not read another's folder.
 
 **D3. The only network host is `api.github.com`, for the update check.** It reads the latest release tag and offers a link;

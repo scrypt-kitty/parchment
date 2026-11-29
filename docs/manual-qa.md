@@ -99,6 +99,8 @@ static JSON. That the plugin then honours it is not observable without a window.
       last quits.
 - [ ] macOS: right-click the Dock icon. Recently opened files are listed, newest
       first, and choosing one opens it. *Clear Menu* empties the Dock list too.
+- [ ] macOS: close every window; the app stays in the Dock. Then Cmd+Q from the menu
+      actually quits it (an explicit quit must not be swallowed by the keep-alive).
 - [ ] macOS: close every window, click the Dock icon. A new window opens.
       (Recents in the Dock need the bundled `.app`; the raw dev binary has no
       document types.)
