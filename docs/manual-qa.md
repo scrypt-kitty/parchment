@@ -4,11 +4,18 @@ Most of Parchment is covered by `npm test` and the Rust jobs in CI. This file
 lists what is left: behaviour that only appears in a built app, driving a real
 webview against a real OS. Run it before tagging a release.
 
-Build first:
+Build and install the **Dev build** first, next to your normal install (own name
+and identifier, so it never touches real settings or recents):
 
 ```
-npm run bundle       # or: npm start, for a dev build
+npx tauri build --bundles app --config '{"productName":"Parchment Dev","identifier":"io.parchment.viewer.dev"}'
+cp -R "src-tauri/target/release/bundle/macos/Parchment Dev.app" /Applications/
+xattr -dr com.apple.quarantine "/Applications/Parchment Dev.app"
 ```
+
+QA is run against that install. `npm start` is for quick iteration only: it is not
+a bundle, so Dock recents and file associations do not appear. Details are in
+`CONTRIBUTING.md`; the decisions behind the behaviour are in `docs/BUSINESS_LOGIC.md`.
 
 ## Things CI cannot check at all
 
@@ -92,6 +99,8 @@ static JSON. That the plugin then honours it is not observable without a window.
       last quits.
 - [ ] macOS: right-click the Dock icon. Recently opened files are listed, newest
       first, and choosing one opens it. *Clear Menu* empties the Dock list too.
+- [ ] macOS: close every window; the app stays in the Dock. Then Cmd+Q from the menu
+      actually quits it (an explicit quit must not be swallowed by the keep-alive).
 - [ ] macOS: close every window, click the Dock icon. A new window opens.
       (Recents in the Dock need the bundled `.app`; the raw dev binary has no
       document types.)
