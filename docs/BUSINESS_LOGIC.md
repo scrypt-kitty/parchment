@@ -63,11 +63,27 @@ offered there. Text fields keep the native menu. Do not hide this trade-off.
 **D10. File > New Window (Cmd/Ctrl+N) opens a start screen,** staggered 28 px down and to the left of the focused window so a
 second window is visibly there. If the offset would leave the screen it restarts near the top-right corner.
 
-**D11. Menu actions and opened files go to the focused window.** Zoom, theme, wide view and the recent list are shared through
-local storage, so a change in one window reaches the others.
+**D11. Menu actions that act on the current document go to the focused window.** Find, zoom, Reload and the like. Zoom, theme,
+wide view and the recent list are shared through local storage, so a change in one window reaches the others. This does **not**
+cover opening a different document — see D21.
 
 **D12. One click, one action.** Menu handlers are registered once at startup. Registering them on each menu rebuild runs an
 action once per rebuild (one New Window click opened six windows).
+
+**D21. Opening a file always gets it a window of its own — never the focused window, never an empty one.** File → Open, Open
+Recent, a dropped file, and a relative link to a sibling document all go through `open_in_new_window`, not `load_document` in
+the current window — even when the current window is empty. The owner's call, made 2026-11-30 after hitting the opposite
+behavior firsthand in v1.3.0 (opening a second document replaced the first instead of opening beside it): consistency beats
+cleverness here, and a rule with an exception ("...unless the window is empty") is a rule people have to remember exists.
+Reloading the *same* document (an external change, the Reload action) is not "opening a file" and still targets its own
+window, same as before.
+
+A file the OS hands over before any webview exists (a cold launch with a file, or `file_from_args` on Windows/Linux) is the one
+exception in the *implementation*, not the behavior: the declared startup window takes it directly rather than racing a second
+window into existence, gated on `AppState.started` (set once any window's frontend finishes bootstrapping). Once the app is up,
+every subsequent file — a second cold-launch-shaped delivery (double-click, `open -a`, a second CLI invocation) included — gets
+a new window exactly like an in-app Open. Verified 2026-11-30: a cold launch with one file opens exactly one window; opening a
+second file while running opens a second window with the first untouched.
 
 **D13. Closing the last window keeps the app alive on macOS,** which is what keeps recent documents reachable from the Dock;
 Cmd+Q still quits. On Windows and Linux closing the last window quits.

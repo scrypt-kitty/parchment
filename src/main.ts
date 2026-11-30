@@ -78,6 +78,16 @@ async function openPath(path: string, preserveScroll = false): Promise<void> {
   });
 }
 
+/** Opens a file in a window of its own: Open, Open Recent, a dropped file, and
+ *  a relative link all go through this, never the current window's `openPath`.
+ *  A new window is always created, even over an empty one — the owner's call. */
+async function openInNewWindow(path: string): Promise<void> {
+  // The new window surfaces its own load errors; a canonicalize failure here
+  // (a moved/deleted file) has nowhere of its own to show, so it is logged
+  // rather than disturbing whatever the current window is showing.
+  await invoke("open_in_new_window", { path }).catch((error) => console.error(error));
+}
+
 const emptyHint = empty.querySelector("p") as HTMLElement;
 const emptyHintHtml = emptyHint.innerHTML;
 
@@ -97,7 +107,7 @@ function clearError(): void {
 
 /** Keeps the native Open Recent submenu in step with the stored list. */
 async function syncRecent(entries: recent.RecentFile[]): Promise<void> {
-  recent.render(recentList, (path) => void openPath(path));
+  recent.render(recentList, (path) => void openInNewWindow(path));
   await invoke("set_recent_files", {
     files: entries.map((entry) => ({ path: entry.path, name: entry.name })),
   }).catch(() => undefined);
@@ -143,7 +153,7 @@ async function pickFile(): Promise<void> {
     directory: false,
     filters: [{ name: "Markdown", extensions: MARKDOWN_EXTENSIONS }],
   });
-  if (typeof selected === "string") await openPath(selected);
+  if (typeof selected === "string") await openInNewWindow(selected);
 }
 
 function looksLikeMarkdown(path: string): boolean {
@@ -255,7 +265,7 @@ document.getElementById("reload-dismiss")!.addEventListener("click", hideReloadB
 
 async function handleMenu(action: string): Promise<void> {
   if (action.startsWith("recent:")) {
-    await openPath(action.slice("recent:".length));
+    await openInNewWindow(action.slice("recent:".length));
     return;
   }
 
@@ -406,7 +416,7 @@ doc.addEventListener("click", async (event) => {
   const relative = link.getAttribute("data-relative");
   if (relative) {
     // A link to a sibling Markdown file opens in-app; anything else goes to the OS.
-    if (looksLikeMarkdown(relative)) await openPath(relative);
+    if (looksLikeMarkdown(relative)) await openInNewWindow(relative);
     else await openUrl(`file://${relative}`).catch(() => undefined);
     return;
   }
@@ -445,7 +455,7 @@ async function initDragDrop(): Promise<void> {
     } else if (event.payload.type === "drop") {
       dropOverlay.hidden = true;
       const file = event.payload.paths.find(looksLikeMarkdown) ?? event.payload.paths[0];
-      if (file) void openPath(file);
+      if (file) void openInNewWindow(file);
     } else {
       dropOverlay.hidden = true;
     }
@@ -465,7 +475,7 @@ window.addEventListener("storage", (event) => {
   if (event.key === "parchment.zoom") prefs.applyZoom();
   else if (event.key === "parchment.theme") prefs.applyTheme();
   else if (event.key === "parchment.wide") prefs.applyWide();
-  else if (event.key === "parchment.recent") recent.render(recentList, (path) => void openPath(path));
+  else if (event.key === "parchment.recent") recent.render(recentList, (path) => void openInNewWindow(path));
 });
 
 async function main(): Promise<void> {
@@ -475,7 +485,6 @@ async function main(): Promise<void> {
   toc.setVisible(prefs.tocEnabled());
 
   await me.listen<string>("menu-action", (event) => void handleMenu(event.payload));
-  await me.listen<string>("open-file", (event) => void openPath(event.payload));
   await me.listen<string>("document-changed", (event) => {
     void handleDocumentChanged(event.payload);
   });
