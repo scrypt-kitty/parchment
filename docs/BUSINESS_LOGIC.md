@@ -88,6 +88,23 @@ list empty).
 **D17. Advisory checks gate every PR** (`npm audit`, `cargo audit`, `cargo deny`). A new advisory fails unrelated PRs; fix it with
 a lockfile-only commit.
 
+**D19. Every release ships with real release notes — never a bare tag or an empty body.** State what changed in terms a user
+feels (what broke, what's new, what to do differently), not a commit-log dump. Users compare the running version against what
+GitHub shows as latest to decide whether to update; a tag with no notes leaves them guessing whether a jump is worth it or
+even stable. Found 2026-11-30 while tracing why the v1.2.0 update banner's Download button silently did nothing (fixed in
+v1.3.0 by #24 — the `opener` capability had no URL scope, so every `open_url` call failed silently, swallowed by a `.catch`):
+the release notes format already in use (Downloads table, verification steps, a dated changelog section) is correct and
+should stay the template for every release going forward, filled in even for a small patch.
+
+**D20. The macOS bundle sets `bundle.macOS.signingIdentity: "-"` (tauri.conf.json) and must keep doing so.** Rust's linker
+already stamps a bare ad-hoc signature on the raw executable at compile time on Apple Silicon (arm64 requires at least that to
+run anything at all), but that stamp only covers the binary — nothing then sealed the assembled `.app`'s Resources. The result
+was "'Parchment' is damaged and can't be opened" on Apple Silicon (not the softer "unidentified developer" warning the README
+describes — that's what unsigned bundles show on Intel, which doesn't mandate signing). `signingIdentity: "-"` makes Tauri's
+own bundler deep-sign the finished bundle with a proper ad-hoc identity and a matching Resources seal, which is free (no
+Apple account) and is not the same thing as the real paid-certificate signing the `APPLE_*` secrets comment in
+`release.yml` refers to — don't conflate removing this with "we don't want to pay for signing."
+
 ## 8. Testing and QA include the Dev build
 
 **D18. Before a change is called done, the Dev build is installed next to the release and exercised.** `npm test` proves the
@@ -95,6 +112,8 @@ renderer; it does not prove windows, menus, the clipboard, Dock recents or quitt
 identifier (`io.parchment.viewer.dev`) so it never touches the real install's settings, recents or single-instance lock.
 Build and install steps are in `CONTRIBUTING.md`; the checklist is `docs/manual-qa.md`. A claim that something works on
 Windows or Linux needs a run there; CI only compiles them.
+
+See D19 under Releases (above) for the release-notes requirement.
 
 ## 9. Known gaps
 
