@@ -4,15 +4,13 @@ mod dock;
 mod menu;
 mod watcher;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{
-    AppHandle, Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// Everything the Rust side needs to remember between calls. Deliberately small:
 /// the document itself is never cached, it is re-read from disk on every load so
@@ -23,12 +21,13 @@ pub struct AppState {
     /// The custom asset protocol refuses to serve anything outside the
     /// requesting window's own directory.
     doc_dir: Mutex<HashMap<String, PathBuf>>,
-    /// A file the OS asked us to open before the webview was listening.
+    /// A file the OS asked us to open before the webview was listening. Only
+    /// used while the app is still starting; see `started`.
     pending: Mutex<Option<PathBuf>>,
-    /// Windows whose frontend has registered its event listeners. Until then an
-    /// emitted `open-file` would be delivered into the void, so files are parked
-    /// in `pending` instead.
-    ready: Mutex<HashSet<String>>,
+    /// A file waiting for a specific, newly created window to start — one per
+    /// window opened via `open_in_new_window` or `deliver`, keyed by that
+    /// window's label.
+    window_pending: Mutex<HashMap<String, PathBuf>>,
     /// Set once any window has finished loading. Before that, a file the OS
     /// hands over is parked rather than given a window of its own, because the
     /// configured first window has not been created yet.
@@ -139,21 +138,18 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| format!("Can't write {path}: {e}"))
 }
 
-/// Called once at startup. Doubles as the frontend's "I am listening now"
-/// signal, which is why it flips `ready`.
+/// Called once per window at startup. Doubles as the signal that the app has
+/// finished starting, which is why it flips `started`. A window created for a
+/// specific file (via `open_in_new_window` or `deliver`) takes that one;
+/// otherwise, the window that is starting the whole app takes whatever the OS
+/// handed over before any webview existed.
 #[tauri::command]
 fn take_pending_file(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Option<String> {
-    state
-        .ready
-        .lock()
-        .unwrap()
-        .insert(window.label().to_string());
+    let label = window.label().to_string();
     state.started.store(true, Ordering::SeqCst);
-    state
-        .pending
-        .lock()
-        .unwrap()
-        .take()
+
+    let mine = state.window_pending.lock().unwrap().remove(&label);
+    mine.or_else(|| state.pending.lock().unwrap().take())
         .map(|p| p.to_string_lossy().into_owned())
 }
 
@@ -274,20 +270,33 @@ const CASCADE: f64 = 28.0;
 /// centered; if the offset would push it off the screen it restarts near the
 /// top-right corner.
 pub(crate) fn new_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    new_window_with_file(app, None)
+}
+
+/// As `new_window`, optionally carrying a file for the window to load as soon
+/// as it starts, via `take_pending_file`.
+fn new_window_with_file<R: Runtime>(
+    app: &AppHandle<R>,
+    file: Option<PathBuf>,
+) -> tauri::Result<()> {
     const WIDTH: f64 = 1000.0;
     const HEIGHT: f64 = 760.0;
 
-    let n = app
-        .state::<AppState>()
-        .window_seq
-        .fetch_add(1, Ordering::SeqCst)
-        + 1;
-    let mut builder =
-        WebviewWindowBuilder::new(app, format!("w{n}"), WebviewUrl::App("index.html".into()))
-            .title("Parchment")
-            .inner_size(WIDTH, HEIGHT)
-            .min_inner_size(420.0, 320.0)
-            .visible(false);
+    let state = app.state::<AppState>();
+    let n = state.window_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let label = format!("w{n}");
+    if let Some(path) = file {
+        state
+            .window_pending
+            .lock()
+            .unwrap()
+            .insert(label.clone(), path);
+    }
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title("Parchment")
+        .inner_size(WIDTH, HEIGHT)
+        .min_inner_size(420.0, 320.0)
+        .visible(false);
 
     let anchor = target_window(app).and_then(|label| app.get_webview_window(&label));
     builder = match anchor.and_then(|w| cascade_origin(&w, WIDTH, HEIGHT)) {
@@ -296,6 +305,20 @@ pub(crate) fn new_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     };
     builder.build()?;
     Ok(())
+}
+
+/// Opens a file the user chose from inside a running window (the Open dialog,
+/// Open Recent, a dropped file, or a relative link) in a window of its own,
+/// rather than replacing what the current window shows.
+#[tauri::command]
+fn open_in_new_window(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let requested = PathBuf::from(path);
+    let path = requested
+        .canonicalize()
+        .ok()
+        .filter(|p| p.is_file())
+        .ok_or_else(|| format!("Can't open {}: no such file", requested.display()))?;
+    new_window_with_file(&app, Some(path)).map_err(|e| format!("Can't open a window: {e}"))
 }
 
 /// Logical top-left for a window opening over `anchor`.
@@ -323,23 +346,20 @@ fn cascade_origin<R: Runtime>(
     })
 }
 
-/// Route a file to a window that can receive it, otherwise park it and make
-/// sure there is a window to take it.
+/// Routes a file the OS handed over (a cold launch, a double-click while
+/// already running, or a second `Parchment <file>` invocation) to a window.
+///
+/// While the app is still starting (`!started`), the declared initial window
+/// has not called `take_pending_file` yet, so the file is parked for it —
+/// spawning a second window here would race the startup window and leave the
+/// user with an empty extra one. Once the app is up, every file gets a window
+/// of its own, same as an in-app Open.
 fn deliver(app: &AppHandle, path: PathBuf) {
     let state = app.state::<AppState>();
-    if let Some(label) = target_window(app) {
-        let ready = state.ready.lock().unwrap().contains(&label);
-        if ready
-            && app
-                .emit_to(label.as_str(), "open-file", path.to_string_lossy())
-                .is_ok()
-        {
-            return;
-        }
-    }
-    *state.pending.lock().unwrap() = Some(path);
-    if state.started.load(Ordering::SeqCst) && app.webview_windows().is_empty() {
-        let _ = new_window(app);
+    if state.started.load(Ordering::SeqCst) {
+        let _ = new_window_with_file(app, Some(path));
+    } else {
+        *state.pending.lock().unwrap() = Some(path);
     }
 }
 
@@ -361,12 +381,15 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(window) = target_window(app).and_then(|l| app.get_webview_window(&l)) {
+            if let Some(path) = file_from_args(argv) {
+                // deliver opens a window of its own, which takes focus when
+                // shown; bringing the existing window forward too would just
+                // flash it before the new one appears on top.
+                deliver(app, path);
+            } else if let Some(window) = target_window(app).and_then(|l| app.get_webview_window(&l))
+            {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
-            }
-            if let Some(path) = file_from_args(argv) {
-                deliver(app, path);
             }
         }));
     }
@@ -380,6 +403,7 @@ pub fn run() {
             load_document,
             write_text_file,
             take_pending_file,
+            open_in_new_window,
             set_recent_files,
             set_auto_update_checked,
             set_auto_reload_checked,
@@ -404,7 +428,10 @@ pub fn run() {
                 let label = window.label();
                 state.doc_dir.lock().unwrap().remove(label);
                 state.watchers.lock().unwrap().remove(label);
-                state.ready.lock().unwrap().remove(label);
+                // A window closed before it got around to calling
+                // take_pending_file (e.g. closed while still loading) would
+                // otherwise leak its slot forever.
+                state.window_pending.lock().unwrap().remove(label);
                 // A closed window's selection is gone with it; without this the
                 // copy items would stay enabled on an app with no windows.
                 if state.has_selection.swap(false, Ordering::SeqCst) {
