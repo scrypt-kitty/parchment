@@ -11,6 +11,17 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
+      # Split out first: the npm half of a Tauri bump, isolated so it lands as
+      # its own PR rather than buried in a broader group with unrelated
+      # packages — the companion cargo-side group below is the other half.
+      # They still can't be one Dependabot PR across ecosystems, but each
+      # side now reads as "this is the Tauri bump" at a glance, which is what
+      # makes it obvious the other side needs bumping too. The actual safety
+      # net against a silent mismatch is test/tauri-versions.test.mjs (#32),
+      # which fails CI outright if the two drift — this grouping just makes
+      # that less likely to happen in the first place.
+      tauri-npm:
+        patterns: ["@tauri-apps/*"]
       runtime-patch:
         dependency-type: production
         update-types: [minor, patch]
@@ -26,6 +37,9 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
+      # Companion to tauri-npm above.
+      tauri-cargo:
+        patterns: ["tauri", "tauri-*"]
       cargo-patch:
         update-types: [minor, patch]
     labels: [dependencies, rust]
