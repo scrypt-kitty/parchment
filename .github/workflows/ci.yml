@@ -108,3 +108,19 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
 
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      # clippy only type-checks; it never produces the bundle macOS users
+      # actually download. The one real way to catch a signing regression —
+      # found the hard way in v1.3.0, where the shipped .app had a bare
+      # ad-hoc stamp on the executable but no seal over the bundle's
+      # Resources, which Gatekeeper calls "damaged" rather than the softer
+      # unidentified-developer warning — is to build the bundle and verify
+      # it, on every push and PR, not just when a tag happens to trigger
+      # release.yml.
+      - name: Build the macOS bundle
+        if: matrix.platform == 'macos-latest'
+        run: npx tauri build --bundles app
+
+      - name: Verify the macOS bundle is actually signed, not just stamped
+        if: matrix.platform == 'macos-latest'
+        run: codesign --verify --deep --strict --verbose=2 src-tauri/target/release/bundle/macos/Parchment.app
