@@ -15,7 +15,7 @@ rendering pipeline rather than move it into the Rust core) — chasing markview'
 profile would mean rewriting Parchment as a different kind of project, not improving this one.
 **Not recommended, and not on this list below for that reason.**
 
-## 1. Fix: local-file-open has no confirmation (security)
+## 1. Fix: local-file-open has no confirmation (security) — done
 
 markview's README states: *"links that could launch a local program ask for your
 confirmation."* Parchment's equivalent path doesn't do this.
@@ -26,9 +26,8 @@ confirmation."* Parchment's equivalent path doesn't do this.
   sibling file with no confirmation at all.
 
 A `.md` shared alongside a `run_me.command` or `.exe`, with an innocuous-looking link to it,
-launches that file on click — no dialog, no warning. **Status: not yet fixed.** Fix shape: a
-native confirm dialog (`tauri-plugin-dialog`'s `ask`) before opening a non-Markdown local file
-link, or narrow the capability's scope to exclude executable extensions.
+launches that file on click — no dialog, no warning. **Fixed**: a native warning dialog
+(`tauri-plugin-dialog`'s `ask`) now confirms before opening a non-Markdown local file link.
 
 ## 2. Add: `THIRD_PARTY.md`
 
