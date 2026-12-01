@@ -78,13 +78,25 @@ async function openPath(path: string, preserveScroll = false): Promise<void> {
   });
 }
 
-/** Opens a file in a window of its own: Open, Open Recent, a dropped file, and
- *  a relative link all go through this, never the current window's `openPath`.
- *  A new window is always created, even over an empty one — the owner's call. */
+/** Opens a file requested from inside this window: Open, Open Recent, a
+ *  dropped file, and a relative link all go through this.
+ *
+ *  This window has nothing open yet — fill it. Seeing the request from an
+ *  empty window, that is the obvious place for the file to land, not a new
+ *  window beside it. (An external open, e.g. a Finder double-click or
+ *  another app's "Open With", has no window to be "from" in this sense, so it
+ *  never takes this path — see `deliver` on the Rust side.)
+ *
+ *  Otherwise, Rust decides: focus wherever the file is already open, or a new
+ *  window. Never this window — it already shows something else. */
 async function openInNewWindow(path: string): Promise<void> {
-  // The new window surfaces its own load errors; a canonicalize failure here
-  // (a moved/deleted file) has nowhere of its own to show, so it is logged
-  // rather than disturbing whatever the current window is showing.
+  if (!currentPath) {
+    await openPath(path);
+    return;
+  }
+  // The destination window surfaces its own load errors; a canonicalize
+  // failure here (a moved/deleted file) has nowhere of its own to show, so it
+  // is logged rather than disturbing whatever this window is showing.
   await invoke("open_in_new_window", { path }).catch((error) => console.error(error));
 }
 
@@ -485,6 +497,10 @@ async function main(): Promise<void> {
   toc.setVisible(prefs.tocEnabled());
 
   await me.listen<string>("menu-action", (event) => void handleMenu(event.payload));
+  // Sent when this window is the one a requested-again file is already open
+  // in: Rust focused it, and this is "load it fresh" rather than a reload
+  // in place, since the request was an explicit open, not a disk change.
+  await me.listen<string>("reopen-file", (event) => void openPath(event.payload));
   await me.listen<string>("document-changed", (event) => {
     void handleDocumentChanged(event.payload);
   });

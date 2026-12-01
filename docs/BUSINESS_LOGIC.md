@@ -70,20 +70,34 @@ cover opening a different document — see D21.
 **D12. One click, one action.** Menu handlers are registered once at startup. Registering them on each menu rebuild runs an
 action once per rebuild (one New Window click opened six windows).
 
-**D21. Opening a file always gets it a window of its own — never the focused window, never an empty one.** File → Open, Open
-Recent, a dropped file, and a relative link to a sibling document all go through `open_in_new_window`, not `load_document` in
-the current window — even when the current window is empty. The owner's call, made 2026-11-30 after hitting the opposite
-behavior firsthand in v1.3.0 (opening a second document replaced the first instead of opening beside it): consistency beats
-cleverness here, and a rule with an exception ("...unless the window is empty") is a rule people have to remember exists.
-Reloading the *same* document (an external change, the Reload action) is not "opening a file" and still targets its own
-window, same as before.
+**D21. Opening a file follows three rules, in order: already open wins, then where the request came from, then a new window.**
+File → Open, Open Recent, a dropped file, and a relative link to a sibling document never silently replace a document that
+is not the one being asked for. Reloading the *same* document (an external change, the Reload action) is not "opening a file"
+and is unaffected by any of this.
 
-A file the OS hands over before any webview exists (a cold launch with a file, or `file_from_args` on Windows/Linux) is the one
-exception in the *implementation*, not the behavior: the declared startup window takes it directly rather than racing a second
-window into existence, gated on `AppState.started` (set once any window's frontend finishes bootstrapping). Once the app is up,
-every subsequent file — a second cold-launch-shaped delivery (double-click, `open -a`, a second CLI invocation) included — gets
-a new window exactly like an in-app Open. Verified 2026-11-30: a cold launch with one file opens exactly one window; opening a
-second file while running opens a second window with the first untouched.
+1. **Already open somewhere → focus that window and load the file there, fresh.** Opening a file that is already open in
+   another window takes you to it rather than opening a second copy. This is a reload in the sense that it re-reads the file
+   (an explicit open should always reflect what's on disk, unlike the Reload action's auto-reload preference, which an
+   explicit open ignores), but it is not a "sync my scroll position" reload — treat it as a fresh open of that window.
+2. **Not already open, and the request came from inside a window with nothing open yet → load into that window.** Clicking a
+   Recent entry on an empty window's own start screen, or File → Open from the menu while that empty window is focused,
+   fills the window you're looking at — the owner's correction, 2026-11-30, of the first cut of this rule (which always
+   opened a new window, even here). Seeing the request from that window, filling it is the obvious outcome, not spawning a
+   second one beside it. This only applies to a request that can be said to come *from* a specific window, which is why it's
+   checked in the frontend (`main.ts`'s `openInNewWindow`, against the window's own `currentPath`) rather than added as
+   another case in Rust's `open_in_new_window`: the window already knows locally whether it has anything open, so there's no
+   reason to make a round trip to ask.
+3. **Otherwise → a new window.** Either the request came from a window that already shows something else (the original bug,
+   found live on v1.3.0: opening a second document replaced the first instead of opening beside it), or it has no window to
+   be "from" at all — a Finder double-click, another app's "Open With"/"Open in External App", `open -a`, or a second
+   `Parchment <file>` invocation. These external opens get a new window even over a window that is currently empty: unlike
+   an in-app Open, there's no window the request came "from" in rule 2's sense, so rule 2 never applies to them.
+
+A file the OS hands over before any webview exists (a cold launch with a file, or `file_from_args` on Windows/Linux) is an
+implementation detail, not a fourth rule: the declared startup window takes it directly rather than racing a second window
+into existence, gated on `AppState.started` (set once any window's frontend finishes bootstrapping). Once the app is up, an
+external open is rule 3 or rule 1, same as any other. Verified 2026-11-30: a cold launch with one file opens exactly one
+window; opening a second file while running opens a second window with the first untouched.
 
 **D13. Closing the last window keeps the app alive on macOS,** which is what keeps recent documents reachable from the Dock;
 Cmd+Q still quits. On Windows and Linux closing the last window quits.

@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 
 /// Everything the Rust side needs to remember between calls. Deliberately small:
 /// the document itself is never cached, it is re-read from disk on every load so
@@ -21,6 +23,10 @@ pub struct AppState {
     /// The custom asset protocol refuses to serve anything outside the
     /// requesting window's own directory.
     doc_dir: Mutex<HashMap<String, PathBuf>>,
+    /// The exact file open in each window, keyed by window label. Used only to
+    /// find a window that already has a given path open; `doc_dir` above is
+    /// the one the asset protocol actually trusts.
+    doc_path: Mutex<HashMap<String, PathBuf>>,
     /// A file the OS asked us to open before the webview was listening. Only
     /// used while the app is still starting; see `started`.
     pending: Mutex<Option<PathBuf>>,
@@ -108,6 +114,11 @@ fn load_document(
         .lock()
         .unwrap()
         .insert(label.clone(), dir.clone());
+    state
+        .doc_path
+        .lock()
+        .unwrap()
+        .insert(label.clone(), path.clone());
     state
         .watchers
         .lock()
@@ -276,9 +287,37 @@ fn new_window_with_file<R: Runtime>(
     Ok(())
 }
 
+/// The window already showing this exact file, if any.
+fn window_with_path<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Option<String> {
+    app.state::<AppState>()
+        .doc_path
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, p)| p.as_path() == path)
+        .map(|(label, _)| label.clone())
+}
+
+/// Brings a window forward and tells it to load `path` again — used when the
+/// file was already open somewhere, so opening it again means "take me there
+/// and make sure it's current," not "load it into a different window too."
+fn refocus_with<R: Runtime>(app: &AppHandle<R>, label: &str, path: &Path) {
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+    let _ = app.emit_to(label, "reopen-file", path.to_string_lossy());
+}
+
 /// Opens a file the user chose from inside a running window (the Open dialog,
-/// Open Recent, a dropped file, or a relative link) in a window of its own,
-/// rather than replacing what the current window shows.
+/// Open Recent, a dropped file, or a relative link).
+///
+/// Already open somewhere — focus that window rather than opening it a second
+/// time. Otherwise, a window of its own, never replacing what the current
+/// window shows. (A request from a window with nothing open yet is handled in
+/// the frontend, which loads straight into that window without calling this
+/// at all — seeing it from there, filling the window you're looking at is the
+/// obvious thing to happen, not spawning a second one beside it.)
 #[tauri::command]
 fn open_in_new_window(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let requested = PathBuf::from(path);
@@ -287,6 +326,11 @@ fn open_in_new_window(app: tauri::AppHandle, path: String) -> Result<(), String>
         .ok()
         .filter(|p| p.is_file())
         .ok_or_else(|| format!("Can't open {}: no such file", requested.display()))?;
+
+    if let Some(label) = window_with_path(&app, &path) {
+        refocus_with(&app, &label, &path);
+        return Ok(());
+    }
     new_window_with_file(&app, Some(path)).map_err(|e| format!("Can't open a window: {e}"))
 }
 
@@ -316,14 +360,23 @@ fn cascade_origin<R: Runtime>(
 }
 
 /// Routes a file the OS handed over (a cold launch, a double-click while
-/// already running, or a second `Parchment <file>` invocation) to a window.
+/// already running, a second `Parchment <file>` invocation, or another app's
+/// "Open With"/"Open in External App") to a window.
 ///
-/// While the app is still starting (`!started`), the declared initial window
-/// has not called `take_pending_file` yet, so the file is parked for it —
-/// spawning a second window here would race the startup window and leave the
-/// user with an empty extra one. Once the app is up, every file gets a window
-/// of its own, same as an in-app Open.
+/// Already open somewhere — focus that window; an external open is still just
+/// an open. Otherwise, while the app is still starting (`!started`), the
+/// declared initial window has not called `take_pending_file` yet, so the
+/// file is parked for it — spawning a second window here would race the
+/// startup window and leave the user with an empty extra one. Once the app is
+/// up, an external open always gets its own window, even over one that is
+/// currently empty: unlike an in-app Open, there is no window this request
+/// can be said to have come "from".
 fn deliver(app: &AppHandle, path: PathBuf) {
+    let path = path.canonicalize().unwrap_or(path);
+    if let Some(label) = window_with_path(app, &path) {
+        refocus_with(app, &label, &path);
+        return;
+    }
     let state = app.state::<AppState>();
     if state.started.load(Ordering::SeqCst) {
         let _ = new_window_with_file(app, Some(path));
@@ -395,6 +448,7 @@ pub fn run() {
                 let state = window.state::<AppState>();
                 let label = window.label();
                 state.doc_dir.lock().unwrap().remove(label);
+                state.doc_path.lock().unwrap().remove(label);
                 state.watchers.lock().unwrap().remove(label);
                 // A window closed before it got around to calling
                 // take_pending_file (e.g. closed while still loading) would
