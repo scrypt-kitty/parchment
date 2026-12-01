@@ -93,12 +93,16 @@ static JSON. That the plugin then honours it is not observable without a window.
       with the recent list. Opening a file in it leaves the first window alone.
 - [ ] With a document already open, *File → Open*, *Open Recent*, a relative link to
       a sibling Markdown file, and a dropped file each open in a brand-new window —
-      none of them replace what the current window is showing, even if the current
-      window is empty.
-- [ ] Double-click a second `.md` file in Finder (or `open -a Parchment file.md`)
-      while Parchment is already running: it gets its own window; the first
-      window's document is untouched. A cold launch with one file still opens
-      exactly one window (no stray empty one).
+      none of them replace what the current window is showing.
+- [ ] With an *empty* window focused (its own start screen), clicking a Recent entry
+      or using *File → Open* loads into that same window instead of opening another.
+- [ ] Open a file that's already open in another window (Open Recent, or double-click
+      it again in Finder): focuses the existing window instead of opening a duplicate.
+- [ ] Double-click a second `.md` file in Finder (or `open -a Parchment file.md`,
+      or "Open in External App" from another editor) while Parchment is already
+      running: it always gets its own window — even if the currently focused window
+      is empty — never the one you already have open. A cold launch with one file
+      still opens exactly one window (no stray empty one).
 - [ ] Menu actions (Find, zoom, Reload) affect only the focused window.
 - [ ] Edit a file open in window A: only window A reloads. Images next to each
       document still load in their own window.
