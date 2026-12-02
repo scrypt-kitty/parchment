@@ -64,14 +64,6 @@ export function applyTheme(): void {
   document.documentElement.dataset.themePref = theme;
 }
 
-/** Cycles system -> light -> dark, matching the View menu item. */
-export function cycleTheme(): Theme {
-  theme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
-  localStorage.setItem(THEME_KEY, theme);
-  applyTheme();
-  return theme;
-}
-
 export function setTheme(next: Theme): void {
   theme = next;
   localStorage.setItem(THEME_KEY, next);

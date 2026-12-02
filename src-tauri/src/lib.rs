@@ -54,6 +54,9 @@ pub struct AppState {
     /// Whether a plain Copy puts Markdown source on the clipboard instead of
     /// styled text.
     copy_markdown: AtomicBool,
+    /// Mirrors the frontend's theme preference ("system", "light", or "dark")
+    /// so the native Appearance submenu can show which one is checked.
+    theme: Mutex<String>,
 }
 
 /// One entry of the Open Recent submenu.
@@ -215,12 +218,27 @@ fn set_copy_markdown_checked(
     rebuild_menu(&app, &state)
 }
 
+/// Syncs which Appearance item is checked with the stored preference. Called
+/// whenever the frontend's theme changes — on the owner's choice, or on a
+/// "system" document whose resolved value followed the OS live — so the menu
+/// never lags behind what the window actually shows.
+#[tauri::command]
+fn set_theme_checked(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    theme: String,
+) -> Result<(), String> {
+    *state.theme.lock().unwrap() = theme;
+    rebuild_menu(&app, &state)
+}
+
 fn rebuild_menu(app: &tauri::AppHandle, state: &State<'_, AppState>) -> Result<(), String> {
     let recent = state.recent.lock().unwrap().clone();
     let auto_update = state.auto_update.load(Ordering::SeqCst);
     let auto_reload = state.auto_reload.load(Ordering::SeqCst);
     let copy_markdown = state.copy_markdown.load(Ordering::SeqCst);
-    menu::install(app, &recent, auto_update, auto_reload, copy_markdown)
+    let theme = state.theme.lock().unwrap().clone();
+    menu::install(app, &recent, auto_update, auto_reload, copy_markdown, &theme)
         .map_err(|e| format!("Can't rebuild the menu: {e}"))
 }
 
@@ -430,12 +448,13 @@ pub fn run() {
             set_auto_update_checked,
             set_auto_reload_checked,
             set_copy_markdown_checked,
+            set_theme_checked,
             show_context_menu
         ])
         .setup(|app| {
             // Built empty; the frontend repopulates it once it has read its
             // stored list, which happens before the window is shown.
-            menu::install(app.handle(), &[], true, true, false)?;
+            menu::install(app.handle(), &[], true, true, false, "system")?;
             app.handle()
                 .on_menu_event(|app, event| menu::on_event(app, event.id().0.as_str()));
             if let Some(path) = file_from_args(std::env::args()) {

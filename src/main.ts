@@ -312,9 +312,14 @@ async function handleMenu(action: string): Promise<void> {
     case "zoom-reset":
       prefs.zoomReset();
       break;
-    case "toggle-theme":
-      prefs.cycleTheme();
+    case "theme-system":
+    case "theme-light":
+    case "theme-dark": {
+      const next = action.slice("theme-".length) as prefs.Theme;
+      prefs.setTheme(next);
+      await invoke("set_theme_checked", { theme: next }).catch(() => undefined);
       break;
+    }
     case "check-updates":
       await runUpdateCheck(true);
       break;
@@ -511,6 +516,7 @@ async function main(): Promise<void> {
   await invoke("set_auto_update_checked", { enabled: update.isEnabled() }).catch(() => undefined);
   await invoke("set_auto_reload_checked", { enabled: prefs.autoReloadEnabled() }).catch(() => undefined);
   await invoke("set_copy_markdown_checked", { enabled: prefs.copyFormat() === "markdown" }).catch(() => undefined);
+  await invoke("set_theme_checked", { theme: prefs.getTheme() }).catch(() => undefined);
 
   // Rust holds any path passed via CLI args or a macOS "Open With" launch that
   // arrived before the webview finished loading.
