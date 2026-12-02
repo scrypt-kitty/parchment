@@ -44,5 +44,9 @@
     "jsdom": "^30.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.2.2"
+  },
+  "overrides": {
+    "minimatch": "^11.0.10",
+    "glob": "^15.0.0"
   }
 }
