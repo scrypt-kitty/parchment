@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { render } from "./render";
@@ -427,13 +427,33 @@ doc.addEventListener("click", async (event) => {
   event.preventDefault();
   const relative = link.getAttribute("data-relative");
   if (relative) {
-    // A link to a sibling Markdown file opens in-app; anything else goes to the OS.
+    // A link to a sibling Markdown file opens in-app. Anything else is handed
+    // to the OS to open with whatever program is associated with it — which,
+    // for an executable, a script, or a shortcut, means running it. A
+    // document can carry an innocuous-looking link to a sibling file an
+    // attacker placed alongside it, so this confirms first rather than
+    // launching silently on a click.
     if (looksLikeMarkdown(relative)) await openInNewWindow(relative);
-    else await openUrl(`file://${relative}`).catch(() => undefined);
+    else if (await confirmLocalFileOpen(relative)) await openUrl(`file://${relative}`).catch(() => undefined);
     return;
   }
   if (/^https?:|^mailto:|^tel:/i.test(href)) await openUrl(href).catch(() => undefined);
 });
+
+/** The name only, not the full path — the dialog is about recognizing what's
+ *  being opened, not auditing a filesystem location. */
+function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+async function confirmLocalFileOpen(path: string): Promise<boolean> {
+  return ask(`This link opens “${baseName(path)}” with whatever program your system has set for it — which, for an executable or a script, means running it.`, {
+    title: "Open this file?",
+    kind: "warning",
+    okLabel: "Open",
+    cancelLabel: "Cancel",
+  });
+}
 
 /* ------------------------------------------------------------------ keyboard */
 
