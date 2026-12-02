@@ -38,6 +38,14 @@ auditable CSP line.
 **D4. Capabilities stay minimal.** Windows are `main` plus `w*` (windows opened by File > New Window); the extra windows load the
 same bundled page and get exactly the same permissions. A new permission needs a reason written in the PR.
 
+**D24. A relative link to a non-Markdown sibling file asks before opening it.** `opener:allow-open-url` covers `file://*` with no
+scope beyond the scheme, so nothing at the capability level stops a document from launching whatever its OS-default handler is
+for a sibling file — for an executable, script, or shortcut, that means running it. A document carrying an innocuous-looking
+link to such a file, shipped alongside it, launched it silently on click before this. `dialog:allow-message` (the permission
+behind `ask`/`confirm` — `allow-ask`/`allow-confirm` are both deprecated aliases to it) backs a native warning naming the file,
+required before the open proceeds. A relative link to a sibling Markdown file is unaffected — it already opens in-app, in its
+own window, same as any other document (D21), never handed to the OS at all.
+
 ## 4. Copying
 
 **D5. A plain Copy gives styled text by default.** The window shows rendered text, so Cmd/Ctrl+C and the right-click Copy hand a
