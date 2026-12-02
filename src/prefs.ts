@@ -81,6 +81,19 @@ export function setAutoReload(enabled: boolean): void {
   localStorage.setItem(RELOAD_KEY, enabled ? "1" : "0");
 }
 
+const CHECKBOX_EDIT_KEY = "parchment.allowCheckboxEdit";
+
+/** Off unless explicitly turned on — this is the one preference that lets
+ *  Parchment write back to a document at all, so unlike the others here it
+ *  defaults to the conservative choice rather than the convenient one. */
+export function checkboxEditEnabled(): boolean {
+  return localStorage.getItem(CHECKBOX_EDIT_KEY) === "1";
+}
+
+export function setCheckboxEdit(enabled: boolean): void {
+  localStorage.setItem(CHECKBOX_EDIT_KEY, enabled ? "1" : "0");
+}
+
 export function tocEnabled(): boolean {
   return localStorage.getItem(TOC_KEY) === "1";
 }

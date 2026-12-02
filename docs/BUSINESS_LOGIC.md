@@ -161,6 +161,33 @@ underlying `prefs.setTheme`/`getTheme` were already there; only the menu's prese
 A preference like this with 2 states (on/off) is still fine as a single checkable item — this rule
 is about anything with 3+.
 
-## 10. Known gaps
+## 10. Checking a box in the document
+
+**D23. Parchment can write exactly one thing: flipping `[ ]`/`[x]` on a task-list item, and only
+when "Allow Checking Boxes" (Edit menu, off by default) is on.** Every other promise in this file
+about never touching the document still holds — this is one narrow, explicit exception, not the
+start of becoming an editor. The owner asked for checkboxes specifically and said so directly:
+"not like a full preview editor."
+
+- The write is a single-line, verify-then-replace operation (`toggle_checkbox` in `lib.rs`): it
+  confirms the target line still looks like a checkbox item before touching it, and changes
+  nothing else on that line — same indentation, marker style (`-`/`*`/`+`/`1.`), and the rest of
+  the text, byte for byte. A line that no longer matches (the file changed underneath the click)
+  fails loudly rather than guessing.
+- Off by default, unlike every other preference in this file, which defaults to the convenient
+  choice. This is the first one that lets Parchment write to a document at all, so the
+  conservative default is the deliberate one here.
+- Gating happens at click time, not at render time: the checkbox markup itself is never
+  `disabled`, whether the preference is on or off — see D11's own reasoning about cycles vs.
+  direct state applied one level down, same instinct, different mechanism. An off click calls
+  `preventDefault()` on the native toggle before it happens, rather than letting the DOM flip
+  and silently failing to persist it.
+- The write goes through the same live-reload path external edits already use, with one addition:
+  the window that caused the write suppresses the next file-changed notification for ~400ms
+  (`lastSelfWriteAt` in `main.ts`) and reloads immediately regardless of the auto-reload
+  preference — the user just watched their own click happen, so neither "file changed, reload?"
+  nor a silent wait for the general watcher would make sense here, even with auto-reload off.
+
+## 11. Known gaps
 
 - Open With on several files at once opens only the last one.

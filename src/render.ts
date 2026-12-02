@@ -36,15 +36,30 @@ const md = new MarkdownIt({
     }),
     slugify: slug,
   })
-  .use(taskLists, { label: true, labelAfter: true });
+  // enabled: true means the plugin never bakes in `disabled=""` itself.
+  // Whether a checkbox click actually does anything is gated at click time by
+  // the "allow checking boxes" preference instead — see main.ts — so this
+  // single markdown-it instance doesn't need to be reconfigured per render.
+  .use(taskLists, { label: true, labelAfter: true, enabled: true });
 
 /** Stamps every top-level block with the source lines it came from, so a
  *  selection can be copied back out as the Markdown that produced it. `end` is
  *  exclusive. `env.lineOffset` accounts for frontmatter stripped before
- *  rendering. Raw HTML blocks cannot carry attributes and stay unmapped. */
+ *  rendering. Raw HTML blocks cannot carry attributes and stay unmapped.
+ *
+ *  Task-list items are stamped too, with their own single `data-line` rather
+ *  than a `data-sl`/`data-el` range — one line is all a checkbox toggle ever
+ *  needs — and regardless of nesting, since a list item is never level 0. */
 md.core.ruler.push("source_lines", (state) => {
   const offset = Number((state.env as { lineOffset?: number }).lineOffset ?? 0);
   for (const token of state.tokens) {
+    if (
+      token.type === "list_item_open" &&
+      token.map &&
+      String(token.attrGet("class") ?? "").includes("task-list-item")
+    ) {
+      token.attrSet("data-line", String(token.map[0] + offset));
+    }
     if (token.level !== 0 || token.nesting === -1 || !token.map) continue;
     if (token.type === "html_block") continue;
     token.attrSet("data-sl", String(token.map[0] + offset));
@@ -122,7 +137,7 @@ export function render(source: string, baseDir: string): RenderResult {
 
   const clean = DOMPurify.sanitize(rawHtml, {
     ALLOWED_URI_REGEXP: URI_ALLOWLIST,
-    ADD_ATTR: ["target", "data-external", "id", "align", "data-sl", "data-el"],
+    ADD_ATTR: ["target", "data-external", "id", "align", "data-sl", "data-el", "data-line"],
     FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form"],
     FORBID_ATTR: ["srcset", "formaction"],
   });

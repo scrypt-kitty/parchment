@@ -16,15 +16,31 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
 use crate::RecentFile;
 
+/// Every checkable preference the menu reflects, bundled so `install` takes
+/// one state argument alongside `recent` rather than growing an unbounded
+/// list of bools each time another toggle is added.
+pub struct MenuState<'a> {
+    pub auto_update: bool,
+    pub auto_reload: bool,
+    pub copy_markdown: bool,
+    pub has_selection: bool,
+    pub theme: &'a str,
+    pub checkbox_edit: bool,
+}
+
 pub fn install<R: Runtime>(
     app: &AppHandle<R>,
     recent: &[RecentFile],
-    auto_update: bool,
-    auto_reload: bool,
-    copy_markdown: bool,
-    has_selection: bool,
-    theme: &str,
+    state: MenuState,
 ) -> tauri::Result<()> {
+    let MenuState {
+        auto_update,
+        auto_reload,
+        copy_markdown,
+        has_selection,
+        theme,
+        checkbox_edit,
+    } = state;
     let item = |id: &str, label: &str, accel: &str| {
         MenuItemBuilder::with_id(id, label)
             .accelerator(accel)
@@ -91,6 +107,12 @@ pub fn install<R: Runtime>(
                 .build(app)?,
         )
         .item(&PredefinedMenuItem::select_all(app, Some("Select All"))?)
+        .separator()
+        .item(
+            &CheckMenuItemBuilder::with_id("toggle-checkbox-edit", "Allow Checking Boxes")
+                .checked(checkbox_edit)
+                .build(app)?,
+        )
         .separator()
         .item(&item("find", "Find…", "CmdOrCtrl+F")?)
         .item(&item("find-next", "Find Next", "CmdOrCtrl+G")?)

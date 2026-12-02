@@ -100,8 +100,20 @@ describe("GitHub-flavored markdown", () => {
     assert.equal(boxes.length, 2);
     // Attribute order is not guaranteed, so test each tag rather than the string.
     assert.equal(boxes.filter((tag) => /\bchecked\b/.test(tag)).length, 1);
-    assert.ok(boxes.every((tag) => /\bdisabled\b/.test(tag)), "checkboxes stay read-only");
+    // Not disabled at render time: whether a click does anything is gated by
+    // the "allow checking boxes" preference at click time (main.ts), not by
+    // the markup itself — see docs/BUSINESS_LOGIC.md.
+    assert.ok(boxes.every((tag) => !/\bdisabled\b/.test(tag)), "checkboxes are not render-disabled");
     assert.match(out, /class="[^"]*task-list-item/);
+  });
+
+  test("stamps each task-list item with its own source line", () => {
+    const out = html("above\n\n- [ ] first\n- [x] second\n");
+    const items = out.match(/<li class="task-list-item[^>]*data-line="(\d+)"/g) ?? [];
+    assert.equal(items.length, 2);
+    const lines = [...out.matchAll(/data-line="(\d+)"/g)].map((m) => Number(m[1]));
+    // Blank line after "above" makes the list start on source line 2 (0-indexed).
+    assert.deepEqual(lines, [2, 3]);
   });
 
   test("renders strikethrough and autolinks", () => {
