@@ -351,14 +351,6 @@ describe("zoom", () => {
 });
 
 describe("appearance", () => {
-  test("cycles system to light to dark and back", () => {
-    localStorage.clear();
-    assert.equal(prefs.getTheme(), "system");
-    assert.equal(prefs.cycleTheme(), "light");
-    assert.equal(prefs.cycleTheme(), "dark");
-    assert.equal(prefs.cycleTheme(), "system");
-  });
-
   test("resolves system to a concrete theme on the root element", () => {
     prefs.setTheme("system");
     prefs.applyTheme();

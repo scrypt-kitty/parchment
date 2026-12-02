@@ -149,6 +149,18 @@ Windows or Linux needs a run there; CI only compiles them.
 
 See D19 under Releases (above) for the release-notes requirement.
 
-## 9. Known gaps
+## 9. Appearance
+
+**D22. Every preference with more than two states gets a menu item per state, not a cycle through
+one item.** The View menu's theme control was a single "Switch Appearance" item silently cycling
+system → light → dark → system, with no indication of which one was active — the owner found this
+directly: the OS-following "Auto" mode existed and worked, but wasn't a selectable, visible option,
+just the implicit state you'd cycle past with no feedback. Replaced with an "Appearance" submenu:
+three checkable items (Auto/Light/Dark), each selectable directly, the active one checked. The
+underlying `prefs.setTheme`/`getTheme` were already there; only the menu's presentation was wrong.
+A preference like this with 2 states (on/off) is still fine as a single checkable item — this rule
+is about anything with 3+.
+
+## 10. Known gaps
 
 - Open With on several files at once opens only the last one.

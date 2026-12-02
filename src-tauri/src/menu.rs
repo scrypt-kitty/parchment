@@ -23,6 +23,7 @@ pub fn install<R: Runtime>(
     auto_reload: bool,
     copy_markdown: bool,
     has_selection: bool,
+    theme: &str,
 ) -> tauri::Result<()> {
     let item = |id: &str, label: &str, accel: &str| {
         MenuItemBuilder::with_id(id, label)
@@ -107,11 +108,26 @@ pub fn install<R: Runtime>(
         .separator()
         .item(&item("toggle-toc", "Table of Contents", "CmdOrCtrl+\\")?)
         .item(&item("toggle-wide", "Wide View", "CmdOrCtrl+Shift+\\")?)
-        .item(&item(
-            "toggle-theme",
-            "Switch Appearance",
-            "CmdOrCtrl+Shift+L",
-        )?)
+        .item(
+            &SubmenuBuilder::new(app, "Appearance")
+                .item(
+                    &CheckMenuItemBuilder::with_id("theme-system", "Auto")
+                        .accelerator("CmdOrCtrl+Shift+L")
+                        .checked(theme == "system")
+                        .build(app)?,
+                )
+                .item(
+                    &CheckMenuItemBuilder::with_id("theme-light", "Light")
+                        .checked(theme == "light")
+                        .build(app)?,
+                )
+                .item(
+                    &CheckMenuItemBuilder::with_id("theme-dark", "Dark")
+                        .checked(theme == "dark")
+                        .build(app)?,
+                )
+                .build()?,
+        )
         .separator()
         .item(
             &CheckMenuItemBuilder::with_id("toggle-auto-reload", "Reload Automatically")

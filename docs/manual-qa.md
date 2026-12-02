@@ -56,6 +56,18 @@ static JSON. That the plugin then honours it is not observable without a window.
 - [ ] With the table of contents open, wide view still lays out correctly beside
       the sidebar.
 
+### Appearance
+
+- [ ] *View → Appearance* shows a submenu with Auto, Light, and Dark, exactly one
+      checked at a time, matching what the window actually shows.
+- [ ] Pick Light, then Dark, then Auto. The window follows each choice immediately
+      and the checkmark moves with it.
+- [ ] With Auto selected, change the OS appearance (System Settings). The window
+      follows live, and Auto stays the checked item — it does not silently become
+      checked on Light or Dark just because the resolved color changed.
+- [ ] Restart with a non-Auto choice selected. It's still selected, and still the
+      one checked.
+
 ### Platform integration
 
 - [ ] Double-click a `.md` file in the file manager — it opens in Parchment.
