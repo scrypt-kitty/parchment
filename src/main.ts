@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { render } from "./render";
@@ -256,8 +256,33 @@ function showFileChanged(): void {
   reloadBar.hidden = false;
 }
 
+/** A failed checkbox write is a small, recoverable thing — unlike showError,
+ *  which hides the whole document, this leaves it exactly as it was and only
+ *  says so in passing. */
+function showCheckboxError(message: string): void {
+  window.clearTimeout(reloadTimer);
+  reloadText.textContent = `Can't update checkbox: ${message}`;
+  reloadBar.classList.add("transient");
+  reloadBar.classList.remove("fading");
+  reloadBar.hidden = false;
+  reloadTimer = window.setTimeout(() => {
+    reloadBar.classList.add("fading");
+    reloadTimer = window.setTimeout(hideReloadBar, 450);
+  }, 3000);
+}
+
+/** Set right before/after a checkbox toggle writes the open document itself.
+ *  The watcher's own debounce is 120ms; this window is deliberately wider so
+ *  its one notification for that write is treated as already handled rather
+ *  than shown again — the user just watched it happen from their own click,
+ *  an "automatic reload" message or a stale "file changed" bar would both be
+ *  noise about something they already know. */
+let lastSelfWriteAt = 0;
+const SELF_WRITE_WINDOW_MS = 400;
+
 async function handleDocumentChanged(path: string): Promise<void> {
   if (path !== currentPath) return;
+  if (Date.now() - lastSelfWriteAt < SELF_WRITE_WINDOW_MS) return;
   if (prefs.autoReloadEnabled()) {
     await openPath(path, true);
     showReloaded();
@@ -336,6 +361,12 @@ async function handleMenu(action: string): Promise<void> {
       const enabled = !update.isEnabled();
       update.setEnabled(enabled);
       await invoke("set_auto_update_checked", { enabled }).catch(() => undefined);
+      break;
+    }
+    case "toggle-checkbox-edit": {
+      const enabled = !prefs.checkboxEditEnabled();
+      prefs.setCheckboxEdit(enabled);
+      await invoke("set_checkbox_edit_checked", { enabled }).catch(() => undefined);
       break;
     }
     case "clear-recent":
@@ -419,6 +450,16 @@ doc.addEventListener("click", async (event) => {
     return;
   }
 
+  if (target.matches(".task-list-item-checkbox")) {
+    // Blocking happens here, on click: calling preventDefault on a checkbox's
+    // click event cancels its native toggle before it happens. Letting an
+    // allowed click proceed and handling the actual write on "change" (below)
+    // means reading target.checked there always reflects the real new state,
+    // rather than this handler having to assume a click always flips it.
+    if (!prefs.checkboxEditEnabled()) event.preventDefault();
+    return;
+  }
+
   const link = target.closest("a");
   if (!link) return;
   const href = link.getAttribute("href") ?? "";
@@ -432,13 +473,59 @@ doc.addEventListener("click", async (event) => {
   event.preventDefault();
   const relative = link.getAttribute("data-relative");
   if (relative) {
-    // A link to a sibling Markdown file opens in-app; anything else goes to the OS.
+    // A link to a sibling Markdown file opens in-app. Anything else is handed
+    // to the OS to open with whatever program is associated with it — which,
+    // for an executable, a script, or a shortcut, means running it. A
+    // document can carry an innocuous-looking link to a sibling file an
+    // attacker placed alongside it, so this confirms first rather than
+    // launching silently on a click.
     if (looksLikeMarkdown(relative)) await openInNewWindow(relative);
-    else await openUrl(`file://${relative}`).catch(() => undefined);
+    else if (await confirmLocalFileOpen(relative)) await openUrl(`file://${relative}`).catch(() => undefined);
     return;
   }
   if (/^https?:|^mailto:|^tel:/i.test(href)) await openUrl(href).catch(() => undefined);
 });
+
+/** Persists a checkbox toggle back to the exact source line it came from.
+ *  Only reachable when the preference is on — an off click never reaches
+ *  here, since its native toggle (and so this "change" event) was cancelled
+ *  at the click handler above. */
+doc.addEventListener("change", async (event) => {
+  const target = event.target as HTMLElement;
+  if (!target.matches(".task-list-item-checkbox")) return;
+
+  const item = target.closest(".task-list-item");
+  const line = Number(item?.getAttribute("data-line"));
+  const checked = (target as HTMLInputElement).checked;
+  if (!currentPath || !Number.isInteger(line)) return;
+
+  try {
+    await invoke("toggle_checkbox", { path: currentPath, line, checked });
+  } catch (error) {
+    // The write didn't happen; the checkbox must not silently disagree with
+    // what's actually on disk.
+    (target as HTMLInputElement).checked = !checked;
+    showCheckboxError(String(error));
+    return;
+  }
+  lastSelfWriteAt = Date.now();
+  await openPath(currentPath, true);
+});
+
+/** The name only, not the full path — the dialog is about recognizing what's
+ *  being opened, not auditing a filesystem location. */
+function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+async function confirmLocalFileOpen(path: string): Promise<boolean> {
+  return ask(`This link opens “${baseName(path)}” with whatever program your system has set for it — which, for an executable or a script, means running it.`, {
+    title: "Open this file?",
+    kind: "warning",
+    okLabel: "Open",
+    cancelLabel: "Cancel",
+  });
+}
 
 /* ------------------------------------------------------------------ keyboard */
 
@@ -517,6 +604,9 @@ async function main(): Promise<void> {
   await invoke("set_auto_reload_checked", { enabled: prefs.autoReloadEnabled() }).catch(() => undefined);
   await invoke("set_copy_markdown_checked", { enabled: prefs.copyFormat() === "markdown" }).catch(() => undefined);
   await invoke("set_theme_checked", { theme: prefs.getTheme() }).catch(() => undefined);
+  await invoke("set_checkbox_edit_checked", { enabled: prefs.checkboxEditEnabled() }).catch(
+    () => undefined,
+  );
 
   // Rust holds any path passed via CLI args or a macOS "Open With" launch that
   // arrived before the webview finished loading.
