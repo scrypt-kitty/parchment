@@ -64,14 +64,6 @@ export function applyTheme(): void {
   document.documentElement.dataset.themePref = theme;
 }
 
-/** Cycles system -> light -> dark, matching the View menu item. */
-export function cycleTheme(): Theme {
-  theme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
-  localStorage.setItem(THEME_KEY, theme);
-  applyTheme();
-  return theme;
-}
-
 export function setTheme(next: Theme): void {
   theme = next;
   localStorage.setItem(THEME_KEY, next);
@@ -87,6 +79,19 @@ export function autoReloadEnabled(): boolean {
 
 export function setAutoReload(enabled: boolean): void {
   localStorage.setItem(RELOAD_KEY, enabled ? "1" : "0");
+}
+
+const CHECKBOX_EDIT_KEY = "parchment.allowCheckboxEdit";
+
+/** Off unless explicitly turned on — this is the one preference that lets
+ *  Parchment write back to a document at all, so unlike the others here it
+ *  defaults to the conservative choice rather than the convenient one. */
+export function checkboxEditEnabled(): boolean {
+  return localStorage.getItem(CHECKBOX_EDIT_KEY) === "1";
+}
+
+export function setCheckboxEdit(enabled: boolean): void {
+  localStorage.setItem(CHECKBOX_EDIT_KEY, enabled ? "1" : "0");
 }
 
 export function tocEnabled(): boolean {

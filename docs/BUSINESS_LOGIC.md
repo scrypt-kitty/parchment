@@ -38,6 +38,14 @@ auditable CSP line.
 **D4. Capabilities stay minimal.** Windows are `main` plus `w*` (windows opened by File > New Window); the extra windows load the
 same bundled page and get exactly the same permissions. A new permission needs a reason written in the PR.
 
+**D24. A relative link to a non-Markdown sibling file asks before opening it.** `opener:allow-open-url` covers `file://*` with no
+scope beyond the scheme, so nothing at the capability level stops a document from launching whatever its OS-default handler is
+for a sibling file — for an executable, script, or shortcut, that means running it. A document carrying an innocuous-looking
+link to such a file, shipped alongside it, launched it silently on click before this. `dialog:allow-message` (the permission
+behind `ask`/`confirm` — `allow-ask`/`allow-confirm` are both deprecated aliases to it) backs a native warning naming the file,
+required before the open proceeds. A relative link to a sibling Markdown file is unaffected — it already opens in-app, in its
+own window, same as any other document (D21), never handed to the OS at all.
+
 ## 4. Copying
 
 **D5. A plain Copy gives styled text by default.** The window shows rendered text, so Cmd/Ctrl+C and the right-click Copy hand a
@@ -145,7 +153,46 @@ Windows or Linux needs a run there; CI only compiles them.
 
 See D19 under Releases (above) for the release-notes requirement.
 
-## 9. Known gaps
+## 9. Appearance
+
+**D22. Every preference with more than two states gets a menu item per state, not a cycle through
+one item.** The View menu's theme control was a single "Switch Appearance" item silently cycling
+system → light → dark → system, with no indication of which one was active — the owner found this
+directly: the OS-following "Auto" mode existed and worked, but wasn't a selectable, visible option,
+just the implicit state you'd cycle past with no feedback. Replaced with an "Appearance" submenu:
+three checkable items (Auto/Light/Dark), each selectable directly, the active one checked. The
+underlying `prefs.setTheme`/`getTheme` were already there; only the menu's presentation was wrong.
+A preference like this with 2 states (on/off) is still fine as a single checkable item — this rule
+is about anything with 3+.
+
+## 10. Checking a box in the document
+
+**D23. Parchment can write exactly one thing: flipping `[ ]`/`[x]` on a task-list item, and only
+when "Allow Checking Boxes" (Edit menu, off by default) is on.** Every other promise in this file
+about never touching the document still holds — this is one narrow, explicit exception, not the
+start of becoming an editor. The owner asked for checkboxes specifically and said so directly:
+"not like a full preview editor."
+
+- The write is a single-line, verify-then-replace operation (`toggle_checkbox` in `lib.rs`): it
+  confirms the target line still looks like a checkbox item before touching it, and changes
+  nothing else on that line — same indentation, marker style (`-`/`*`/`+`/`1.`), and the rest of
+  the text, byte for byte. A line that no longer matches (the file changed underneath the click)
+  fails loudly rather than guessing.
+- Off by default, unlike every other preference in this file, which defaults to the convenient
+  choice. This is the first one that lets Parchment write to a document at all, so the
+  conservative default is the deliberate one here.
+- Gating happens at click time, not at render time: the checkbox markup itself is never
+  `disabled`, whether the preference is on or off — see D11's own reasoning about cycles vs.
+  direct state applied one level down, same instinct, different mechanism. An off click calls
+  `preventDefault()` on the native toggle before it happens, rather than letting the DOM flip
+  and silently failing to persist it.
+- The write goes through the same live-reload path external edits already use, with one addition:
+  the window that caused the write suppresses the next file-changed notification for ~400ms
+  (`lastSelfWriteAt` in `main.ts`) and reloads immediately regardless of the auto-reload
+  preference — the user just watched their own click happen, so neither "file changed, reload?"
+  nor a silent wait for the general watcher would make sense here, even with auto-reload off.
+
+## 11. Known gaps
 
 - Open With on several files at once opens only the last one.
 - Edit > Copy as Markdown / Styled Text are not greyed out with no selection (the right-click versions are).

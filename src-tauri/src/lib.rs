@@ -51,9 +51,16 @@ pub struct AppState {
     /// Whether a document that changes on disk reloads by itself, or waits to
     /// be reloaded from the prompt.
     auto_reload: AtomicBool,
+    /// Whether clicking a rendered checkbox is allowed to write the toggle
+    /// back to the document. Off by default — this is the one preference that
+    /// lets Parchment write to a document at all.
+    checkbox_edit: AtomicBool,
     /// Whether a plain Copy puts Markdown source on the clipboard instead of
     /// styled text.
     copy_markdown: AtomicBool,
+    /// Mirrors the frontend's theme preference ("system", "light", or "dark")
+    /// so the native Appearance submenu can show which one is checked.
+    theme: Mutex<String>,
 }
 
 /// One entry of the Open Recent submenu.
@@ -146,6 +153,91 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| format!("Can't write {path}: {e}"))
 }
 
+/// Flips a single `[ ]`/`[x]` on one line of `path`, otherwise leaving the
+/// file untouched byte-for-byte — same indentation, list marker, trailing
+/// text, and each line's own CRLF-or-not. `line` is 0-indexed, matching the
+/// `data-line` the frontend stamped from markdown-it's own token.map.
+///
+/// Refuses if that line no longer looks like a checkbox item, rather than
+/// guessing — the render the click came from may be stale if something else
+/// changed the file first.
+#[tauri::command]
+fn toggle_checkbox(path: String, line: usize, checked: bool) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    let bytes = std::fs::read(&p).map_err(|e| format!("Can't read {}: {e}", p.display()))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+
+    let mut out = String::with_capacity(text.len());
+    let mut found = false;
+    for (idx, raw) in text.split_inclusive('\n').enumerate() {
+        if idx != line {
+            out.push_str(raw);
+            continue;
+        }
+        found = true;
+        let (body, eol) = match raw.strip_suffix("\r\n") {
+            Some(b) => (b, "\r\n"),
+            None => match raw.strip_suffix('\n') {
+                Some(b) => (b, "\n"),
+                None => (raw, ""),
+            },
+        };
+        let pos = checkbox_char_index(body)
+            .ok_or_else(|| format!("Line {} is no longer a checkbox item", line + 1))?;
+        let mut new_body = body.to_string();
+        new_body.replace_range(pos..pos + 1, if checked { "x" } else { " " });
+        out.push_str(&new_body);
+        out.push_str(eol);
+    }
+    if !found {
+        return Err(format!("Line {} is out of range", line + 1));
+    }
+    std::fs::write(&p, out).map_err(|e| format!("Can't write {}: {e}", p.display()))
+}
+
+/// Byte index, within `line`, of the single character inside the `[ ]`/`[x]`
+/// at the start of a list item — `"  - [ ] text"` or `"1. [x] text"`. `None`
+/// if the line isn't shaped like one. ASCII-only (the marker, brackets and
+/// checkbox character always are), so a byte index here is also a safe char
+/// boundary to slice on.
+fn checkbox_char_index(line: &str) -> Option<usize> {
+    let after_indent = line.trim_start();
+    let indent_len = line.len() - after_indent.len();
+    let bytes = after_indent.as_bytes();
+    let mut i = 0;
+
+    if i < bytes.len() && matches!(bytes[i], b'-' | b'*' | b'+') {
+        i += 1;
+    } else {
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start || i >= bytes.len() || !matches!(bytes[i], b'.' | b')') {
+            return None;
+        }
+        i += 1;
+    }
+
+    let after_marker = i;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if i == after_marker || i >= bytes.len() || bytes[i] != b'[' {
+        return None;
+    }
+    i += 1;
+
+    let char_pos = i;
+    if char_pos >= bytes.len() || !matches!(bytes[char_pos], b' ' | b'x' | b'X') {
+        return None;
+    }
+    if char_pos + 1 >= bytes.len() || bytes[char_pos + 1] != b']' {
+        return None;
+    }
+    Some(indent_len + char_pos)
+}
+
 /// Called once per window at startup. Doubles as the signal that the app has
 /// finished starting, which is why it flips `started`. A window created for a
 /// specific file (via `open_in_new_window` or `deliver`) takes that one;
@@ -215,13 +307,50 @@ fn set_copy_markdown_checked(
     rebuild_menu(&app, &state)
 }
 
+/// Syncs which Appearance item is checked with the stored preference. Called
+/// whenever the frontend's theme changes — on the owner's choice, or on a
+/// "system" document whose resolved value followed the OS live — so the menu
+/// never lags behind what the window actually shows.
+#[tauri::command]
+fn set_theme_checked(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    theme: String,
+) -> Result<(), String> {
+    *state.theme.lock().unwrap() = theme;
+    rebuild_menu(&app, &state)
+}
+
+/// Syncs the checked state of "Allow Checking Boxes" with the stored preference.
+#[tauri::command]
+fn set_checkbox_edit_checked(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.checkbox_edit.store(enabled, Ordering::SeqCst);
+    rebuild_menu(&app, &state)
+}
+
 fn rebuild_menu(app: &tauri::AppHandle, state: &State<'_, AppState>) -> Result<(), String> {
     let recent = state.recent.lock().unwrap().clone();
     let auto_update = state.auto_update.load(Ordering::SeqCst);
     let auto_reload = state.auto_reload.load(Ordering::SeqCst);
     let copy_markdown = state.copy_markdown.load(Ordering::SeqCst);
-    menu::install(app, &recent, auto_update, auto_reload, copy_markdown)
-        .map_err(|e| format!("Can't rebuild the menu: {e}"))
+    let theme = state.theme.lock().unwrap().clone();
+    let checkbox_edit = state.checkbox_edit.load(Ordering::SeqCst);
+    menu::install(
+        app,
+        &recent,
+        menu::MenuState {
+            auto_update,
+            auto_reload,
+            copy_markdown,
+            theme: &theme,
+            checkbox_edit,
+        },
+    )
+    .map_err(|e| format!("Can't rebuild the menu: {e}"))
 }
 
 /// The window that menu actions and opened files belong to: the focused one,
@@ -430,12 +559,25 @@ pub fn run() {
             set_auto_update_checked,
             set_auto_reload_checked,
             set_copy_markdown_checked,
+            set_theme_checked,
+            set_checkbox_edit_checked,
+            toggle_checkbox,
             show_context_menu
         ])
         .setup(|app| {
             // Built empty; the frontend repopulates it once it has read its
             // stored list, which happens before the window is shown.
-            menu::install(app.handle(), &[], true, true, false)?;
+            menu::install(
+                app.handle(),
+                &[],
+                menu::MenuState {
+                    auto_update: true,
+                    auto_reload: true,
+                    copy_markdown: false,
+                    theme: "system",
+                    checkbox_edit: false,
+                },
+            )?;
             app.handle()
                 .on_menu_event(|app, event| menu::on_event(app, event.id().0.as_str()));
             if let Some(path) = file_from_args(std::env::args()) {
@@ -501,4 +643,60 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checkbox_char_index;
+
+    #[test]
+    fn unordered_markers() {
+        assert_eq!(checkbox_char_index("- [ ] todo"), Some(3));
+        assert_eq!(checkbox_char_index("* [x] done"), Some(3));
+        assert_eq!(checkbox_char_index("+ [X] done"), Some(3));
+    }
+
+    #[test]
+    fn ordered_markers() {
+        assert_eq!(checkbox_char_index("1. [ ] todo"), Some(4));
+        assert_eq!(checkbox_char_index("12) [x] done"), Some(5));
+    }
+
+    #[test]
+    fn indentation_is_preserved_in_the_index() {
+        assert_eq!(checkbox_char_index("    - [ ] nested"), Some(7));
+        assert_eq!(checkbox_char_index("\t- [x] tab-indented"), Some(4));
+    }
+
+    #[test]
+    fn tab_between_marker_and_bracket() {
+        assert_eq!(checkbox_char_index("-\t[ ] todo"), Some(3));
+    }
+
+    #[test]
+    fn not_a_checkbox_item() {
+        for line in [
+            "plain text",
+            "- not a checkbox",
+            "- [ missing close bracket",
+            "- []no space inside",
+            "- [y] not a valid mark",
+            "-[ ] no space after marker",
+            "",
+            "   ",
+        ] {
+            assert_eq!(
+                checkbox_char_index(line),
+                None,
+                "unexpectedly matched: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn trailing_text_after_the_checkbox_is_irrelevant_to_the_index() {
+        let short = checkbox_char_index("- [ ] x").unwrap();
+        let long = checkbox_char_index("- [ ] a whole lot more text after it").unwrap();
+        assert_eq!(short, long);
+    }
 }

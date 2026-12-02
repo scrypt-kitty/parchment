@@ -56,6 +56,34 @@ static JSON. That the plugin then honours it is not observable without a window.
 - [ ] With the table of contents open, wide view still lays out correctly beside
       the sidebar.
 
+### Appearance
+
+- [ ] *View → Appearance* shows a submenu with Auto, Light, and Dark, exactly one
+      checked at a time, matching what the window actually shows.
+- [ ] Pick Light, then Dark, then Auto. The window follows each choice immediately
+      and the checkmark moves with it.
+- [ ] With Auto selected, change the OS appearance (System Settings). The window
+      follows live, and Auto stays the checked item — it does not silently become
+      checked on Light or Dark just because the resolved color changed.
+- [ ] Restart with a non-Auto choice selected. It's still selected, and still the
+      one checked.
+
+### Checking a box in the document
+
+- [ ] *Edit → Allow Checking Boxes* off (the default): clicking a rendered checkbox does
+      nothing at all — it does not even visually flip before reverting.
+- [ ] Turn it on. Click an unchecked box: it checks, the document reloads (scroll
+      position holds), and the source file on disk now has `[x]` on that exact line
+      — nothing else on the line changed.
+- [ ] Click a checked box: same, in reverse, back to `[ ]`.
+- [ ] With *Reload Automatically* off, toggle a checkbox: no "File changed on disk"
+      bar appears afterward — the click's own reload is the only thing you see.
+- [ ] Edit the file in another app to remove that checkbox's brackets entirely, then
+      click where it used to be before Parchment re-reads it: the write fails with a
+      visible message, and the file is not corrupted.
+- [ ] Try an ordered-list task item (`1. [ ] like this`) and an indented/nested one —
+      both toggle correctly.
+
 ### Platform integration
 
 - [ ] Double-click a `.md` file in the file manager — it opens in Parchment.
