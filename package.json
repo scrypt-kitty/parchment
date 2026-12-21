@@ -41,9 +41,9 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "c8": "^12.0.0",
-    "jsdom": "^31.0.1",
-    "typescript": "^7.0.2",
-    "vite": "^8.2.2"
+    "jsdom": "^31.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   },
   "overrides": {
     "minimatch": "^11.0.10",
