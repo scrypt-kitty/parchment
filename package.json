@@ -46,7 +46,7 @@
     "vite": "^8.2.2"
   },
   "overrides": {
-    "minimatch": "^11.0.10",
+    "minimatch": "^11.0.31",
     "glob": "^15.0.0"
   }
 }
